@@ -1,7 +1,7 @@
 {
   "name": "thread-mind",
   "displayName": "ThreadMind",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Git-friendly memory for AI coding sessions: a tree of thread summaries, loaded when a session starts and kept up to date as it goes",
   "author": {
     "name": "Mahmoud NBET",
