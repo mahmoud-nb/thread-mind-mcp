@@ -1,3 +1,15 @@
+## [0.6.1](https://github.com/mahmoud-nb/thread-mind-mcp/compare/v0.6.0...v0.6.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* detect outdated summaries by content, and keep damaged files safe ([7d4b8ec](https://github.com/mahmoud-nb/thread-mind-mcp/commit/7d4b8ecbb7066435ad9a45461bd4ed26a1b0703c))
+* **hooks:** track unsaved work per thread, and respect thread ownership ([825005c](https://github.com/mahmoud-nb/thread-mind-mcp/commit/825005c09304050d6cd5bb0cb057bfe27b07ec9a))
+
+
+### Features
+
+* **skill:** package ThreadMind as an agent skill for Agensi ([2db1747](https://github.com/mahmoud-nb/thread-mind-mcp/commit/2db1747e2c1de0e8530af129a62b7ad62f65d38f))
 # [0.6.0](https://github.com/mahmoud-nb/thread-mind-mcp/compare/v0.5.1...v0.6.0) (2026-10-18)
 
 
