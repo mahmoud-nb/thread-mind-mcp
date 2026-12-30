@@ -2,6 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/thread-mind-mcp.svg)](https://www.npmjs.com/package/thread-mind-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/mahmoud-nb/badge.svg)](https://hub.xerj.org/contributors/mahmoud-nb)
 
 **Branches for your AI's memory: a git-friendly tree of thread summaries.**
 
