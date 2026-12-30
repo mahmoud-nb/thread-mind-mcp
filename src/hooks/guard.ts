@@ -1,12 +1,13 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { estimateTokens } from "../core/context.js";
 import { statsReport } from "../core/stats.js";
+import { summarySavedAt } from "../core/thread.js";
 import { DATA_DIR_NAME } from "../core/workspace.js";
-import { sessionContext } from "./session-context.js";
+import { foreignOwner, sessionContext } from "./session-context.js";
 import { SessionCache } from "./session-cache.js";
 import { conversationSize, transcriptTurns } from "./transcript.js";
 import type { HookSettings } from "./settings.js";
-import type { ActiveThread, Services, ThreadNode } from "../types/index.js";
+import type { Services, ThreadNode } from "../types/index.js";
 
 /** Events the Claude Code hooks report to the server through threadmind_hook. */
 export const HOOK_EVENTS = [
@@ -50,24 +51,44 @@ const MAX_TOUCHED = 30;
 /** Shortcuts answered without involving Claude. */
 const INSTANT_COMMAND = /^(?:tm:|\/thread-mind:)(tree|stats)$/i;
 
-/** How much work a session did since the active thread's summary was saved. */
-interface Watch {
-  sessionId: string;
-  threadKey: string;
+/** Work a session did on a thread and its summary doesn't hold yet. */
+interface ThreadWork {
   projectId: string;
   threadId: string;
-  /** The thread's updatedAt when counting started */
+  /** When the thread's summary was last saved, as of the last look */
   savedAt: string;
-  /** Last conversation size seen, in tokens */
-  lastSize: number;
-  /** Conversation growth since the summary was last saved */
+  /** Conversation growth since then, in tokens */
   unsaved: number;
   /** `unsaved` when the last reminder was sent */
   remindedAt: number | null;
-  /** Whether the nearly-full-context reminder was sent */
+}
+
+/** What the guard knows about a Claude Code session. */
+interface Watch {
+  sessionId: string;
+  /** Last conversation size seen, in tokens, and when */
+  lastSize: number;
+  observedAt: string;
+  /** Unsaved work of each thread the session worked on */
+  threads: Map<string, ThreadWork>;
+  /** Whether the nearly-full-context reminder was sent since the last compaction */
   urgentSent: boolean;
   /** A compaction happened while work was unsaved */
   compactPending: boolean;
+}
+
+/** A thread whose summary can still be saved, and who may do it. */
+interface OpenThread {
+  projectId: string;
+  threadId: string;
+  thread: ThreadNode;
+  /** In team mode, the teammate the thread belongs to */
+  owner: string | null;
+}
+
+interface UnsavedWork {
+  work: ThreadWork;
+  owner: string | null;
 }
 
 /**
@@ -80,6 +101,8 @@ export class HookGuard {
   private readonly watches = new Map<string, Watch>();
   /** The watch updated last, to report a conversation cleared unsaved */
   private lastWatch: Watch | null = null;
+  /** The session this server works for, known from its hooks */
+  private session: { id: string; transcriptPath: string } | null = null;
   /** The thread Claude was last told about */
   private announcedThread: string | null = null;
   private readonly touched = new Map<string, string[]>();
@@ -91,13 +114,17 @@ export class HookGuard {
   ) {}
 
   async handle(call: HookCall): Promise<HookOutput | null> {
+    const id = present(call.session_id);
+    const transcriptPath = present(call.transcript_path);
+    if (id && transcriptPath) this.session = { id, transcriptPath };
+
     switch (call.event) {
       case "session-start":
         return this.sessionStart(call);
       case "stop":
         return this.stop(call);
       case "pre-compact":
-        return this.preCompact(call);
+        return this.preCompact();
       case "user-prompt":
         return this.userPrompt(call);
       case "file-edited":
@@ -108,14 +135,57 @@ export class HookGuard {
   }
 
   /**
-   * The files edited on a thread since its summary was last saved, forgotten
-   * once taken: summary_update records them as the thread's paths.
+   * The files edited on a thread since its summary was last saved:
+   * summary_update records them as the thread's paths.
    */
-  takeTouchedPaths(projectId: string, threadId: string): string[] {
-    const key = threadKey(projectId, threadId);
-    const paths = this.touched.get(key) ?? [];
-    this.touched.delete(key);
-    return paths;
+  touchedPaths(projectId: string, threadId: string): string[] {
+    return this.touched.get(threadKey(projectId, threadId)) ?? [];
+  }
+
+  /** Forget the files edited on a thread, once recorded with its summary. */
+  forgetTouchedPaths(projectId: string, threadId: string): void {
+    this.touched.delete(threadKey(projectId, threadId));
+  }
+
+  /**
+   * What Claude should save when it leaves a thread, while the conversation
+   * still holds it. Null when nothing much is unsaved. Work done on a
+   * teammate's thread moves to `child`, the thread created to record it.
+   */
+  async leaving(
+    projectId: string,
+    threadId: string,
+    child?: ThreadNode
+  ): Promise<string | null> {
+    try {
+      if (!this.session || this.settings.reminders === "off") return null;
+      const left = await this.openThread(projectId, threadId);
+      if (!left) return null;
+      const observed = await this.observe(left);
+      if (!observed || observed.work.unsaved < this.minUnsaved()) return null;
+      const { watch, work } = observed;
+
+      if (left.owner !== null) {
+        if (child?.metadata.parentId !== threadId) return null;
+        const moved = work.unsaved;
+        work.unsaved = 0;
+        watch.threads.set(threadKey(projectId, child.metadata.id), {
+          projectId,
+          threadId: child.metadata.id,
+          savedAt: summarySavedAt(child),
+          unsaved: moved,
+          remindedAt: moved,
+        });
+        return `${capitalized(tokens(moved))} of this conversation aren't recorded anywhere yet, as thread "${threadId}" belongs to "${left.owner}". Record what is worth keeping in this new thread now, with summary_update.`;
+      }
+      // In warn mode, the user is told at the end of the answer
+      if (this.settings.reminders === "warn") return null;
+      work.remindedAt = work.unsaved;
+      return `${capitalized(tokens(work.unsaved))} of this conversation are not in the summary of thread "${threadId}" yet. Save what is worth keeping there now: summary_update with threadId "${threadId}".`;
+    } catch {
+      // A reminder must never make the tool that carries it fail
+      return null;
+    }
   }
 
   private async sessionStart(call: HookCall): Promise<HookOutput | null> {
@@ -130,26 +200,24 @@ export class HookGuard {
 
     if (source === "compact") {
       const watch = sessionId ? this.watches.get(sessionId) : undefined;
-      if (watch?.compactPending && watch.threadKey === key) {
-        watch.compactPending = false;
-        notes.push(
-          `The conversation was just compacted before the summary of thread "${active.threadId}" was saved (${tokens(watch.unsaved)} of work). Before anything else, call summary_update to record the decisions, constraints, state and next steps from the conversation summary, then carry on.`
-        );
-      } else {
-        notes.push(
-          "The conversation was just compacted: if the compaction summary mentions decisions or progress missing from the ThreadMind summaries below, record them with summary_update."
-        );
-      }
+      const lost = watch?.compactPending ? await this.unsavedWork(watch) : [];
+      if (watch) watch.compactPending = false;
+      notes.push(
+        lost.length > 0
+          ? `The conversation was just compacted before ${listWork(lost)}. Before anything else, record the decisions, constraints, state and next steps from the conversation summary: ${howToSave(lost, active.threadId)}. Then carry on.`
+          : "The conversation was just compacted: if the compaction summary mentions decisions or progress missing from the ThreadMind summaries below, record them with summary_update."
+      );
     } else if (source === "clear") {
       const previous = this.lastWatch;
-      if (
-        previous &&
-        previous.sessionId !== sessionId &&
-        previous.unsaved >= this.minUnsaved() &&
-        this.settings.reminders !== "off"
-      ) {
-        systemMessage = `ThreadMind: the conversation you cleared had ${tokens(previous.unsaved)} of work that was not saved in thread "${previous.threadId}"'s summary.`;
-        previous.unsaved = 0;
+      if (previous && previous.sessionId !== sessionId) {
+        this.lastWatch = null;
+        const lost =
+          this.settings.reminders === "off"
+            ? []
+            : await this.unsavedWork(previous);
+        if (lost.length > 0) {
+          systemMessage = `ThreadMind: you cleared the conversation before ${listWork(lost)}.`;
+        }
       }
     }
 
@@ -172,75 +240,104 @@ export class HookGuard {
 
   /** At the end of each answer: remind to save the summary when it lags behind. */
   private async stop(call: HookCall): Promise<HookOutput | null> {
-    const sessionId = present(call.session_id);
-    const transcriptPath = present(call.transcript_path);
-    if (!sessionId || !transcriptPath) return null;
+    const active = await this.services.session.active();
+    const current =
+      active && (await this.openThread(active.projectId, active.threadId));
+    const observed = current && (await this.observe(current));
+    if (!observed) return null;
+    const { watch, work } = observed;
+    await this.cache.writeWatch(watch.sessionId, {
+      projectId: work.projectId,
+      threadId: work.threadId,
+      unsaved: work.unsaved,
+    });
 
-    const current = await this.openThread();
-    if (!current) return null;
-    const watch = await this.observe(sessionId, transcriptPath, current);
     // Never chain reminders: Claude already answered one
-    if (!watch || isTrue(call.stop_hook_active)) return null;
+    if (isTrue(call.stop_hook_active)) return null;
     if (this.settings.reminders === "off") return null;
 
-    const every = this.settings.reminderTokens;
-    const window = await this.contextWindow(sessionId, watch.lastSize);
+    const window = await this.contextWindow(watch.sessionId, watch.lastSize);
     const nearlyFull =
       watch.lastSize >= (window.size * this.settings.contextThreshold) / 100;
+    const urgent =
+      nearlyFull && !watch.urgentSent && work.unsaved >= this.minUnsaved();
+    const due =
+      work.unsaved - (work.remindedAt ?? 0) >= this.settings.reminderTokens;
 
-    let urgent = false;
-    if (nearlyFull && !watch.urgentSent && watch.unsaved >= this.minUnsaved()) {
-      urgent = true;
-      watch.urgentSent = true;
-    } else if (
-      watch.unsaved < every ||
-      (watch.remindedAt !== null && watch.unsaved - watch.remindedAt < every)
-    ) {
-      return null;
+    if (!urgent && !due) {
+      return this.remindOfLeftThreads(watch, current);
     }
-    watch.remindedAt = watch.unsaved;
+    if (urgent) watch.urgentSent = true;
+    work.remindedAt = work.unsaved;
 
-    const unsaved = tokens(watch.unsaved);
-    const thread = `"${watch.threadId}"`;
+    const unsaved = tokens(work.unsaved);
+    const thread = `"${work.threadId}"`;
     const fullness = window.known
       ? `about ${Math.round((watch.lastSize / window.size) * 100)}% of the context window`
       : `${tokens(watch.lastSize)} long`;
 
-    if (this.settings.reminders === "warn") {
-      return {
-        systemMessage: urgent
-          ? `ThreadMind: the conversation is ${fullness} and ${unsaved} of it are not in thread ${thread}'s summary. Type tm:summary before it gets compacted.`
-          : `ThreadMind: ${unsaved} of conversation since thread ${thread}'s summary was saved. Type tm:summary to save it.`,
-      };
+    if (current.owner !== null) {
+      return this.remind({
+        user: `ThreadMind: ${unsaved} of conversation on thread ${thread}, which belongs to "${current.owner}". Type tm:create <title> to record this work in a thread of yours.`,
+        claude: `ThreadMind: ${unsaved} of conversation on thread ${thread}, which belongs to "${current.owner}": you can't change its summary. If this work produced decisions, constraints or progress worth keeping, create a child thread with thread_create and record them there. Otherwise, end your turn.`,
+      });
     }
-    return {
-      hookSpecificOutput: {
-        hookEventName: "Stop",
-        additionalContext: urgent
-          ? `ThreadMind: the conversation is ${fullness} and the summary of thread ${thread} has not been saved for ${unsaved}. Before the conversation gets compacted, call summary_update to record its decisions, constraints, state and next steps. If nothing is worth keeping, end your turn.`
-          : `ThreadMind: ${unsaved} of conversation since the summary of thread ${thread} was last saved. If this work produced decisions, constraints or progress worth keeping, record them now with summary_update (one section, or the whole structured summary). Otherwise, end your turn.`,
-      },
-    };
+    return urgent
+      ? this.remind({
+          user: `ThreadMind: the conversation is ${fullness} and ${unsaved} of it are not in thread ${thread}'s summary. Type tm:summary before it gets compacted.`,
+          claude: `ThreadMind: the conversation is ${fullness} and the summary of thread ${thread} has not been saved for ${unsaved}. Before the conversation gets compacted, call summary_update to record its decisions, constraints, state and next steps. If nothing is worth keeping, end your turn.`,
+        })
+      : this.remind({
+          user: `ThreadMind: ${unsaved} of conversation since thread ${thread}'s summary was saved. Type tm:summary to save it.`,
+          claude: `ThreadMind: ${unsaved} of conversation since the summary of thread ${thread} was last saved. If this work produced decisions, constraints or progress worth keeping, record them now with summary_update (one section, or the whole structured summary). Otherwise, end your turn.`,
+        });
+  }
+
+  /** Remind once of the threads the session left with unsaved work. */
+  private async remindOfLeftThreads(
+    watch: Watch,
+    current: OpenThread
+  ): Promise<HookOutput | null> {
+    const left = (await this.unsavedWork(watch)).filter(
+      ({ work, owner }) =>
+        // Summaries can only be saved in the active project
+        work.projectId === current.projectId &&
+        work.threadId !== current.threadId &&
+        work.remindedAt === null &&
+        owner === null
+    );
+    if (left.length === 0) return null;
+    for (const { work } of left) work.remindedAt = work.unsaved;
+    return this.remind({
+      user: `ThreadMind: you moved to thread "${current.threadId}" before ${listWork(left)}. Ask Claude to save it.`,
+      claude: `ThreadMind: the work moved to thread "${current.threadId}" before ${listWork(left)}. If it produced decisions, constraints or progress worth keeping, record them now: ${howToSave(left, current.threadId)}. Otherwise, end your turn.`,
+    });
+  }
+
+  private remind(text: { user: string; claude: string }): HookOutput {
+    return this.settings.reminders === "warn"
+      ? { systemMessage: text.user }
+      : {
+          hookSpecificOutput: {
+            hookEventName: "Stop",
+            additionalContext: text.claude,
+          },
+        };
   }
 
   /**
    * Before a compaction: note the unsaved work, so the session that resumes
    * after it saves the summary first. Never blocks the compaction.
    */
-  private async preCompact(call: HookCall): Promise<HookOutput | null> {
-    const sessionId = present(call.session_id);
-    const transcriptPath = present(call.transcript_path);
-    if (!sessionId || !transcriptPath) return null;
+  private async preCompact(): Promise<HookOutput | null> {
+    const active = await this.services.session.active();
+    const current =
+      active && (await this.openThread(active.projectId, active.threadId));
+    if (current) await this.observe(current);
 
-    const current = await this.openThread();
-    if (!current) return null;
-    const watch = await this.observe(sessionId, transcriptPath, current);
-    if (
-      watch &&
-      this.settings.compactSummary &&
-      watch.unsaved >= this.minUnsaved()
-    ) {
-      watch.compactPending = true;
+    const watch = this.session && this.watches.get(this.session.id);
+    if (watch && this.settings.compactSummary) {
+      watch.compactPending = (await this.unsavedWork(watch)).length > 0;
     }
     return null;
   }
@@ -336,75 +433,96 @@ export class HookGuard {
     const branch = active.branch
       ? `The checked-out git branch is now "${active.branch}", so`
       : "Since the last answer,";
-    return sessionContext(this.services, active, [
+    const notes = [
       `${branch} ThreadMind's active thread changed to "${active.threadId}". Continue the work in this thread: its context follows.`,
-    ]);
+    ];
+    const [projectId, threadId] = previous.split("/");
+    if (projectId === active.projectId) {
+      const unsaved = await this.leaving(projectId, threadId);
+      if (unsaved) notes.push(unsaved);
+    }
+    return sessionContext(this.services, active, notes);
   }
 
-  /** The session's active thread, unless there is none or it is closed. */
-  private async openThread(): Promise<{
-    active: ActiveThread;
-    thread: ThreadNode;
-  } | null> {
-    const active = await this.services.session.active();
-    if (!active) return null;
-    const thread = await this.services.storage.readThread(
-      active.projectId,
-      active.threadId
-    );
+  /** A thread that can still be worked on: null when it is closed or gone. */
+  private async openThread(
+    projectId: string,
+    threadId: string
+  ): Promise<OpenThread | null> {
+    let thread: ThreadNode;
+    try {
+      thread = await this.services.storage.readThread(projectId, threadId);
+    } catch {
+      return null;
+    }
     // Nothing more to save in a finished thread
     if (thread.metadata.status) return null;
-    return { active, thread };
+    const owner = await foreignOwner(this.services, projectId, thread);
+    return { projectId, threadId, thread, owner };
   }
 
-  /** Update a session's count of unsaved work from its transcript. */
-  private async observe(
-    sessionId: string,
-    transcriptPath: string,
-    { active, thread }: { active: ActiveThread; thread: ThreadNode }
-  ): Promise<Watch | null> {
+  /**
+   * Update the session's count of unsaved work from its transcript. What the
+   * conversation grew since the last look goes to the given thread.
+   */
+  private async observe({
+    projectId,
+    threadId,
+    thread,
+  }: OpenThread): Promise<{ watch: Watch; work: ThreadWork } | null> {
+    if (!this.session) return null;
+    const { id: sessionId, transcriptPath } = this.session;
     const size = await conversationSize(transcriptPath);
     if (size === null) return null;
 
-    const key = threadKey(active.projectId, active.threadId);
-    const savedAt = thread.metadata.updatedAt;
+    const key = threadKey(projectId, threadId);
+    const savedAt = summarySavedAt(thread);
     let watch = this.watches.get(sessionId);
+    let work = watch?.threads.get(key);
 
-    if (!watch || watch.threadKey !== key || watch.savedAt !== savedAt) {
-      // First look at this session, another thread, or a summary just saved
-      const unsaved =
-        watch === undefined
-          ? await this.unsavedSoFar(transcriptPath, savedAt, size)
-          : 0;
+    if (!watch) {
+      const unsaved = await this.unsavedSoFar(transcriptPath, savedAt, size);
+      work = { projectId, threadId, savedAt, unsaved, remindedAt: null };
       watch = {
         sessionId,
-        threadKey: key,
-        projectId: active.projectId,
-        threadId: active.threadId,
-        savedAt,
         lastSize: size,
-        unsaved,
-        remindedAt: null,
+        observedAt: "",
+        threads: new Map([[key, work]]),
         urgentSent: false,
         compactPending: false,
       };
       this.watches.set(sessionId, watch);
-    } else if (size < watch.lastSize / 2) {
-      // Compacted: the context has room again, but the work is still unsaved
-      watch.urgentSent = false;
-      watch.lastSize = size;
     } else {
-      watch.unsaved += Math.max(0, size - watch.lastSize);
+      const grown = Math.max(0, size - watch.lastSize);
+      if (work && work.savedAt === savedAt) {
+        work.unsaved += grown;
+      } else {
+        // First look at this thread, or its summary was saved since the last one
+        const saved = work !== undefined || savedAt > watch.observedAt;
+        const unsaved = saved ? 0 : grown;
+        work = { projectId, threadId, savedAt, unsaved, remindedAt: null };
+        watch.threads.set(key, work);
+      }
+      // Compacted: the context has room again, but the work is still unsaved
+      if (size < watch.lastSize / 2) watch.urgentSent = false;
       watch.lastSize = size;
     }
 
+    watch.observedAt = new Date().toISOString();
     this.lastWatch = watch;
-    await this.cache.writeWatch(sessionId, {
-      projectId: watch.projectId,
-      threadId: watch.threadId,
-      unsaved: watch.unsaved,
-    });
-    return watch;
+    return { watch, work };
+  }
+
+  /** The threads of a session whose summary still lacks a good part of its work. */
+  private async unsavedWork(watch: Watch): Promise<UnsavedWork[]> {
+    const result: UnsavedWork[] = [];
+    for (const work of watch.threads.values()) {
+      if (work.unsaved < this.minUnsaved()) continue;
+      const open = await this.openThread(work.projectId, work.threadId);
+      if (!open || summarySavedAt(open.thread) !== work.savedAt) continue;
+      result.push({ work, owner: open.owner });
+    }
+    return result;
   }
 
   /**
@@ -460,6 +578,36 @@ function present(value: string | undefined): string | undefined {
 
 function isTrue(value: boolean | string | undefined): boolean {
   return value === true || value === "true";
+}
+
+/** "the summary of thread "a" was saved (~30k tokens of work), nor that of…" */
+function listWork(items: UnsavedWork[]): string {
+  return items
+    .map(({ work }, i) =>
+      i === 0
+        ? `the summary of thread "${work.threadId}" was saved (${tokens(work.unsaved)} of work)`
+        : `that of thread "${work.threadId}" (${tokens(work.unsaved)})`
+    )
+    .join(" and ");
+}
+
+/** The calls that save each thread's work. */
+function howToSave(items: UnsavedWork[], activeThreadId: string): string {
+  return items
+    .map(({ work, owner }) => {
+      const { threadId } = work;
+      if (owner !== null) {
+        return `thread_create for a child of "${threadId}", which belongs to "${owner}", then summary_update`;
+      }
+      return threadId === activeThreadId
+        ? "call summary_update"
+        : `summary_update with threadId "${threadId}"`;
+    })
+    .join("; ");
+}
+
+function capitalized(text: string): string {
+  return text.replace("~", "About ");
 }
 
 /** "~45k tokens" */

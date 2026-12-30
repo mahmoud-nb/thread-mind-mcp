@@ -544,6 +544,28 @@ describe("workspace resolution", () => {
   });
 });
 
+describe("damaged files", () => {
+  it("names the project files that can't be read instead of offering to start over", async () => {
+    await call("project_create", { title: "Shop" });
+    const file = join(root, ".threadmind", "projects", "shop.json");
+    const content = await readFile(file, "utf-8");
+    await writeFile(file, "<<<<<<< HEAD");
+    await rm(join(root, ".threadmind", "config.json"));
+    const fresh = await connect(createServer(join(root, ".threadmind")).server);
+    try {
+      expect((await call("project_list", {}, fresh)).text).toContain(".threadmind/projects/shop.json");
+      const { text } = await call("context_get", {}, fresh);
+      expect(text).toContain("maybe because of an unresolved merge conflict");
+      expect(text).toContain("Don't create another project.");
+
+      await writeFile(file, content);
+      expect((await call("project_list", {}, fresh)).text).toBe("- Shop (shop) [solo] ← active");
+    } finally {
+      await fresh.close();
+    }
+  });
+});
+
 describe("Claude Code plugin hooks", () => {
   /** A client of a server started the way the plugin starts it. */
   async function pluginClient(): Promise<Client> {
@@ -596,6 +618,46 @@ describe("Claude Code plugin hooks", () => {
       await call("summary_update", { content: "## State\n- Docs", paths: ["docs"] }, plugin);
       await call("summary_update", { content: "## State\n- Again" }, plugin);
       expect((await services.storage.readThread("shop", "main")).metadata.paths).toEqual(["docs"]);
+    } finally {
+      await plugin.close();
+    }
+  });
+
+  it("asks to save a thread's work when Claude leaves or closes it", async () => {
+    const plugin = await pluginClient();
+    const transcript = join(root, "session.jsonl");
+    const turn = (size: number) =>
+      JSON.stringify({ type: "assistant", timestamp: "2999-01-01T00:00:00Z", message: { usage: { input_tokens: size } } }) + "\n";
+    try {
+      await call("project_create", { title: "Shop" }, plugin);
+      await writeFile(transcript, turn(10_000) + turn(50_000));
+      await call("threadmind_hook", { event: "user-prompt", session_id: "s1", transcript_path: transcript, prompt: "hi" }, plugin);
+
+      const created = await call("thread_create", { title: "Auth" }, plugin);
+      expect(created.text).toContain('About 40k tokens of this conversation are not in the summary of thread "main" yet.');
+
+      await writeFile(transcript, turn(10_000) + turn(50_000) + turn(75_000));
+      const done = await call("thread_status", { status: "done" }, plugin);
+      expect(done.text).toContain('are not in the summary of thread "auth" yet.');
+      const saved = await call("summary_update", { threadId: "auth", content: "Done." }, plugin);
+      expect(saved.isError).toBe(false);
+    } finally {
+      await plugin.close();
+    }
+  });
+
+  it("keeps the edited files when the summary can't be saved", async () => {
+    const plugin = await pluginClient();
+    try {
+      await call("project_create", { title: "Shop" }, plugin);
+      await call("threadmind_hook", { event: "file-edited", file_path: join(root, "a.ts") }, plugin);
+      const file = join(root, ".threadmind", "threads", "shop", "main.md");
+      const original = await readFile(file, "utf-8");
+      await writeFile(file, "<<<<<<< HEAD");
+      expect((await call("summary_update", { content: "x" }, plugin)).isError).toBe(true);
+
+      await writeFile(file, original);
+      expect((await call("summary_update", { content: "x" }, plugin)).text).toContain("a.ts");
     } finally {
       await plugin.close();
     }

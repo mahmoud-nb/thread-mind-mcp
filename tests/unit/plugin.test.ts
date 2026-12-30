@@ -75,6 +75,8 @@ describe("Claude Code plugin", () => {
       expect(hook.tool).toBe("threadmind_hook");
       expect(HOOK_EVENTS).toContain(hook.input.event);
     }
+    // The server follows the conversation from the first prompt
+    expect(hooks.UserPromptSubmit[0].hooks[0].input.transcript_path).toBe("${transcript_path}");
     expect(Object.keys(hooks).sort()).toEqual([
       "PostToolUse",
       "PreCompact",

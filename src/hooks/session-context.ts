@@ -1,5 +1,5 @@
 import { formatContext } from "../core/context.js";
-import type { ActiveThread, Services } from "../types/index.js";
+import type { ActiveThread, Services, ThreadNode } from "../types/index.js";
 
 /**
  * Claude Code caps the text a hook adds to the conversation: a longer text is
@@ -21,7 +21,18 @@ export async function sessionContext(
 ): Promise<string> {
   const project = await services.project.get(active.projectId);
   const intro = `ThreadMind context for this session — project "${project.title}", active thread "${active.threadId}"${origin(active)}.`;
-  const extra = notes.length > 0 ? `\n${notes.join("\n")}` : "";
+  const thread = await services.storage.readThread(
+    active.projectId,
+    active.threadId
+  );
+  const owner = await foreignOwner(services, active.projectId, thread);
+  const lines = owner
+    ? [
+        `This thread belongs to "${owner}": build on it, but record your own work in a child thread (thread_create).`,
+        ...notes,
+      ]
+    : notes;
+  const extra = lines.length > 0 ? `\n${lines.join("\n")}` : "";
 
   let budget = HOOK_TEXT_LIMIT - intro.length - extra.length - FOOTER_ROOM;
   for (;;) {
@@ -39,6 +50,18 @@ export async function sessionContext(
     if (text.length <= HOOK_TEXT_LIMIT || budget <= 1_000) return text;
     budget -= text.length - HOOK_TEXT_LIMIT + 100;
   }
+}
+
+/** In team mode, the teammate a thread belongs to: only they can change its summary. */
+export async function foreignOwner(
+  services: Services,
+  projectId: string,
+  { metadata }: ThreadNode
+): Promise<string | null> {
+  const { mode } = await services.project.get(projectId);
+  if (mode !== "team") return null;
+  const author = await services.project.resolveAuthor();
+  return metadata.author === author ? null : metadata.author;
 }
 
 function origin(active: ActiveThread): string {

@@ -43,6 +43,7 @@
             "input": {
               "event": "user-prompt",
               "session_id": "${session_id}",
+              "transcript_path": "${transcript_path}",
               "prompt": "${prompt}"
             }
           }

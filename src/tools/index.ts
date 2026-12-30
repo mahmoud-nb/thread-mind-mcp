@@ -48,14 +48,24 @@ export function registerTools(
     if (active) return active;
 
     const projects = await storage.listProjects();
+    const damaged = await damagedFiles();
     if (projects.length > 0) {
       throw new Error(
-        `No active project. Existing projects: ${projects.map((p) => p.id).join(", ")}. Use project_switch to select one.`
+        `No active project. Existing projects: ${projects.map((p) => p.id).join(", ")}. Use project_switch to select one.${damaged ? ` ${damaged}` : ""}`
       );
     }
+    if (damaged) throw new Error(`${damaged} Don't create another project.`);
     throw new Error(
       "No ThreadMind project in this workspace. Only create one (project_create) if the user asks for it."
     );
+  }
+
+  /** A warning about project files that can't be read, if there are any. */
+  async function damagedFiles(): Promise<string | null> {
+    const damaged = await storage.damagedProjects();
+    if (damaged.length === 0) return null;
+    const files = damaged.map((id) => `.threadmind/projects/${id}.json`);
+    return `⚠ Can't be read, maybe because of an unresolved merge conflict: ${files.join(", ")}. Fix it first.`;
   }
 
   async function projectMode(projectId: string): Promise<"solo" | "team"> {
@@ -107,9 +117,10 @@ export function registerTools(
     async () => {
       try {
         const projects = await project.list();
+        const damaged = await damagedFiles();
         if (projects.length === 0) {
           return textResult(
-            "No projects found. Use project_create to create one."
+            damaged ?? "No projects found. Use project_create to create one."
           );
         }
 
@@ -118,6 +129,7 @@ export function registerTools(
           const marker = p.id === active?.projectId ? " ← active" : "";
           return `- ${p.title} (${p.id}) [${p.mode}]${marker}`;
         });
+        if (damaged) lines.push("", damaged);
         return textResult(lines.join("\n"));
       } catch (error) {
         return errorResult(error);
@@ -180,6 +192,11 @@ export function registerTools(
           author: await project.resolveAuthor(),
           branch: branch ?? undefined,
         });
+        const unsaved = await guard?.leaving(
+          active.projectId,
+          active.threadId,
+          node
+        );
         await session.selectThread(active.projectId, node.metadata.id);
         server.sendResourceListChanged();
 
@@ -206,7 +223,7 @@ export function registerTools(
         }
 
         return textResult(
-          `Thread "${node.metadata.id}" created under "${resolvedParent}".${linked}\n\n${treeView}${summaryWarning}`
+          `Thread "${node.metadata.id}" created under "${resolvedParent}".${linked}${paragraph(unsaved)}\n\n${treeView}${summaryWarning}`
         );
       } catch (error) {
         return errorResult(error);
@@ -231,12 +248,16 @@ export function registerTools(
       try {
         const active = await requireActive();
         await session.selectThread(active.projectId, threadId);
+        const unsaved =
+          threadId === active.threadId
+            ? null
+            : await guard?.leaving(active.projectId, active.threadId);
         const result = await context.assemble(active.projectId, threadId, {
           maxTokens,
         });
 
         return textResult(
-          `Switched to thread "${threadId}".\n\n${formatContext(result)}`
+          `Switched to thread "${threadId}".${paragraph(unsaved)}\n\n${formatContext(result)}`
         );
       } catch (error) {
         return errorResult(error);
@@ -307,7 +328,7 @@ export function registerTools(
 
         // Files edited on this thread, reported by the Claude Code hooks
         const touched =
-          guard?.takeTouchedPaths(active.projectId, resolvedThread) ?? [];
+          guard?.touchedPaths(active.projectId, resolvedThread) ?? [];
         let recorded = paths;
         if (!recorded && touched.length > 0) {
           const { metadata } = await storage.readThread(
@@ -330,6 +351,7 @@ export function registerTools(
           commit: (await headCommit(await storage.workspaceRoot())) ?? undefined,
           paths: recorded,
         });
+        guard?.forgetTouchedPaths(active.projectId, resolvedThread);
 
         const what = section ? `Section "${section}" of the summary` : "Summary";
         const linked =
@@ -399,6 +421,11 @@ Files recorded with it, to flag it when they change: ${listPaths(recorded)}.`
         const active = await requireActive();
         const resolvedThread = threadId ?? active.threadId;
 
+        // Asked while the thread is open: closing it ends its count
+        const unsaved =
+          status !== "active" && resolvedThread === active.threadId
+            ? await guard?.leaving(active.projectId, resolvedThread)
+            : null;
         await thread.setStatus({
           projectId: active.projectId,
           threadId: resolvedThread,
@@ -410,7 +437,7 @@ Files recorded with it, to flag it when they change: ${listPaths(recorded)}.`
 
         const treeView = await thread.list(active.projectId, active.threadId);
         return textResult(
-          `Thread "${resolvedThread}" is now ${status}.\n\n${treeView}`
+          `Thread "${resolvedThread}" is now ${status}.${paragraph(unsaved)}\n\n${treeView}`
         );
       } catch (error) {
         return errorResult(error);
@@ -605,6 +632,11 @@ Files recorded with it, to flag it when they change: ${listPaths(recorded)}.`
       }
     }
   );
+}
+
+/** An optional paragraph of a tool result. */
+function paragraph(text: string | null | undefined): string {
+  return text ? `\n\n${text}` : "";
 }
 
 function listPaths(paths: string[]): string {

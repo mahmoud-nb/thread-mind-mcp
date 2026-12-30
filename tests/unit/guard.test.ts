@@ -196,6 +196,118 @@ describe("Stop reminders", () => {
   });
 });
 
+describe("work left on another thread", () => {
+  const createThread = (title: string, author = "me") =>
+    services.thread.create({ projectId: "shop", parentId: "main", title, author });
+
+  it("is still counted, and Claude is reminded of it once", async () => {
+    const guard = guardWith();
+    await conversation(10_000, 40_000);
+    expect(await guard.handle(stop())).toBeNull();
+
+    await createThread("Auth");
+    await services.session.selectThread("shop", "auth");
+    await grow(42_000);
+    const reminder = reminderOf(await guard.handle(stop()));
+    expect(reminder).toContain('moved to thread "auth" before the summary of thread "main" was saved (~30k tokens');
+    expect(reminder).toContain('summary_update with threadId "main"');
+    await grow(44_000);
+    expect(await guard.handle(stop())).toBeNull();
+  });
+
+  it("is told to the user in warn mode, and forgotten once saved", async () => {
+    const guard = guardWith({ reminders: "warn" });
+    await conversation(10_000, 40_000);
+    await guard.handle(stop());
+    await createThread("Auth");
+    await services.session.selectThread("shop", "auth");
+    expect(await guard.leaving("shop", "main")).toBeNull();
+    expect((await guard.handle(stop()))?.systemMessage).toContain('you moved to thread "auth" before');
+
+    const saved = guardWith();
+    await services.session.selectThread("shop", "main");
+    await saved.handle(stop());
+    await saveSummary();
+    await services.session.selectThread("shop", "auth");
+    await grow(41_000);
+    expect(await saved.handle(stop())).toBeNull();
+  });
+
+  it("is mentioned by the tool that leaves the thread, turn under way included", async () => {
+    const guard = guardWith();
+    expect(await guard.leaving("shop", "main")).toBeNull();
+
+    // The first prompt names the transcript, before any answer ended
+    await conversation(10_000);
+    await guard.handle({ event: "user-prompt", session_id: "s1", transcript_path: transcriptPath, prompt: "hi" });
+    await grow(35_000);
+    const note = await guard.leaving("shop", "main");
+    expect(note).toContain('About 25k tokens of this conversation are not in the summary of thread "main" yet');
+    expect(note).toContain('summary_update with threadId "main"');
+
+    // Not repeated at the end of the answer
+    await createThread("Auth");
+    await services.session.selectThread("shop", "auth");
+    expect(await guard.handle(stop())).toBeNull();
+    expect(await guardWith({ reminders: "off" }).leaving("shop", "main")).toBeNull();
+  });
+
+  it("is listed after a compaction", async () => {
+    const guard = guardWith();
+    await conversation(10_000, 40_000);
+    await guard.handle(stop());
+    await createThread("Auth");
+    await services.session.selectThread("shop", "auth");
+    await guard.handle(stop({ stop_hook_active: "true" }));
+    await grow(60_000);
+
+    await guard.handle({ event: "pre-compact", session_id: "s1", transcript_path: transcriptPath });
+    const context = reminderOf(await guard.handle({ event: "session-start", session_id: "s1", source: "compact" }));
+    expect(context).toContain('the summary of thread "main" was saved (~30k tokens of work) and that of thread "auth" (~20k tokens)');
+    expect(context).toContain('summary_update with threadId "main"; call summary_update');
+  });
+
+  it("keeps counting when the thread is moved or changes status", async () => {
+    const guard = guardWith();
+    await createThread("Auth");
+    await createThread("Api");
+    await services.session.selectThread("shop", "auth");
+    await conversation(10_000, 50_000);
+    await guard.handle(stop());
+
+    await services.thread.rebase({ projectId: "shop", threadId: "auth", newParentId: "api", author: "me", mode: "solo" });
+    await grow(61_000);
+    expect(reminderOf(await guard.handle(stop()))).toContain("~51k tokens");
+  });
+});
+
+describe("a teammate's thread", () => {
+  it("is not reminded of as if it could be saved: a child thread takes the work", async () => {
+    const team = await services.project.create({ title: "Team", mode: "team" });
+    const main = await services.storage.readThread(team.id, "main");
+    main.metadata.author = "sarah-7b2c";
+    await services.storage.writeThread(team.id, main);
+    await services.session.selectProject(team.id);
+    await services.session.selectThread(team.id, "main");
+
+    const guard = guardWith();
+    const start = reminderOf(await guard.handle({ event: "session-start", session_id: "s1", source: "clear" }));
+    expect(start).toContain('This thread belongs to "sarah-7b2c"');
+
+    await conversation(10_000, 70_000);
+    const reminder = reminderOf(await guard.handle(stop()));
+    expect(reminder).toContain('which belongs to "sarah-7b2c": you can\'t change its summary');
+    expect(reminder).toContain("thread_create");
+
+    const author = await services.project.resolveAuthor();
+    const child = await services.thread.create({ projectId: team.id, parentId: "main", title: "Mine", author });
+    expect(await guard.leaving(team.id, "main", child)).toContain("Record what is worth keeping in this new thread now");
+    await services.session.selectThread(team.id, "mine");
+    await guard.handle(stop({ stop_hook_active: "true" }));
+    expect(await cache.readWatch("s1")).toEqual({ projectId: team.id, threadId: "mine", unsaved: 60_000 });
+  });
+});
+
 describe("compaction", () => {
   const preCompact: HookCall = { event: "pre-compact", session_id: "s1", trigger: "auto" };
   const afterCompact: HookCall = { event: "session-start", session_id: "s1", source: "compact" };
@@ -208,7 +320,8 @@ describe("compaction", () => {
     const output = await guard.handle(afterCompact);
     const context = reminderOf(output);
     expect(context).toContain('compacted before the summary of thread "main" was saved (~30k tokens of work)');
-    expect(context).toContain("Before anything else, call summary_update");
+    expect(context).toContain("Before anything else, record the decisions");
+    expect(context).toContain("from the conversation summary: call summary_update. Then carry on.");
 
     // Asked once
     expect(reminderOf(await guard.handle(afterCompact))).toContain(
@@ -238,7 +351,9 @@ describe("/clear", () => {
 
     const cleared: HookCall = { event: "session-start", session_id: "s2", source: "clear" };
     const output = await guard.handle(cleared);
-    expect(output?.systemMessage).toContain('~30k tokens of work that was not saved in thread "main"');
+    expect(output?.systemMessage).toBe(
+      'ThreadMind: you cleared the conversation before the summary of thread "main" was saved (~30k tokens of work).'
+    );
     expect(reminderOf(output)).toContain('active thread "main"');
 
     expect((await guard.handle(cleared))?.systemMessage).toBeUndefined();
@@ -322,7 +437,8 @@ describe("edited files", () => {
     await edit(join(root, ".threadmind", "config.json"));
     await edit(join(root, "..", "elsewhere.ts"));
 
-    expect(guard.takeTouchedPaths("shop", "main")).toEqual(["src/pay.ts", "src/cart.ts"]);
-    expect(guard.takeTouchedPaths("shop", "main")).toEqual([]);
+    expect(guard.touchedPaths("shop", "main")).toEqual(["src/pay.ts", "src/cart.ts"]);
+    guard.forgetTouchedPaths("shop", "main");
+    expect(guard.touchedPaths("shop", "main")).toEqual([]);
   });
 });
