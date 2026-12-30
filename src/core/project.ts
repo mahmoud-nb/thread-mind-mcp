@@ -78,7 +78,11 @@ export class ProjectServiceImpl implements ProjectService {
   private async generateUniqueId(title: string): Promise<string> {
     const id = slugify(title) || "project";
     const projects = await this.storage.listProjects();
-    const existingIds = new Set(projects.map((p) => p.id));
+    // A damaged project file still holds its ID: never overwrite it
+    const existingIds = new Set([
+      ...projects.map((p) => p.id),
+      ...(await this.storage.damagedProjects()),
+    ]);
 
     if (!existingIds.has(id)) return id;
 

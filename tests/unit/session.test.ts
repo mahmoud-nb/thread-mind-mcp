@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServices } from "../../src/services.js";
@@ -55,6 +55,12 @@ describe("SessionService", () => {
     it("needs a selection when there are several projects", async () => {
       await setUpProject();
       await services.project.create({ title: "Other" });
+      expect(await newSession().active()).toBeNull();
+    });
+
+    it("doesn't pick a project by default when another can't be read", async () => {
+      await setUpProject();
+      await writeFile(join(root, ".threadmind", "projects", "other.json"), "<<<<<<< HEAD");
       expect(await newSession().active()).toBeNull();
     });
 

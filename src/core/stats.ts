@@ -1,5 +1,6 @@
 import { estimateTokens } from "./context.js";
 import { nowIso } from "./clock.js";
+import { summarySavedAt } from "./thread.js";
 import type {
   ActiveThread,
   Services,
@@ -113,9 +114,9 @@ export function formatStatsReport(opts: {
   const ordered = [...threads].sort((a, b) =>
     a.metadata.createdAt.localeCompare(b.metadata.createdAt)
   );
-  for (const { metadata, content } of ordered) {
-    const tokens = `~${estimateTokens(content)}`;
-    output += `  ${metadata.id.padEnd(24)} ${tokens.padEnd(8)} ${metadata.updatedAt.slice(0, 10)}\n`;
+  for (const node of ordered) {
+    const tokens = `~${estimateTokens(node.content)}`;
+    output += `  ${node.metadata.id.padEnd(24)} ${tokens.padEnd(8)} ${summarySavedAt(node).slice(0, 10)}\n`;
   }
 
   const ended = sessions.filter((s) => s.finalContextTokens !== undefined);

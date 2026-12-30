@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StorageServiceImpl } from "../../src/core/storage.js";
@@ -133,5 +133,16 @@ describe("ProjectService", () => {
         'Project "nonexistent" not found'
       );
     });
+  });
+
+  it("never overwrites a project when another file is damaged", async () => {
+    await projectService.create({ title: "Shop" });
+    const main = await storage.readThread("shop", "main");
+    await storage.writeThread("shop", { ...main, content: "Precious." });
+    await writeFile(join(tempDir, "projects", "blog.json"), "<<<<<<< HEAD");
+
+    expect((await projectService.create({ title: "Shop" })).id).toBe("shop-2");
+    expect((await projectService.create({ title: "Blog" })).id).toBe("blog-2");
+    expect((await storage.readThread("shop", "main")).content).toBe("Precious.");
   });
 });

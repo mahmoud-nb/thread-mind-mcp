@@ -9,6 +9,7 @@ import {
   estimateTokens,
   formatContext,
 } from "../../src/core/context.js";
+import { ThreadServiceImpl } from "../../src/core/thread.js";
 import type { ThreadMetadata } from "../../src/types/index.js";
 
 // Stands for the repository: ThreadMind data lives in root/.threadmind
@@ -254,6 +255,100 @@ describe("ContextService", () => {
 
       const result = await context.assemble("proj", "main");
       expect(result.text).toContain("_Written 2 commits ago._");
+    });
+
+    /** Save the summary of "main" as summary_update does. */
+    async function save(paths: string[]): Promise<void> {
+      await new ThreadServiceImpl(storage).updateSummary({
+        projectId: "proj",
+        threadId: "main",
+        content: "Auth uses JWT.",
+        author: "user",
+        mode: "solo",
+        commit: git("rev-parse", "HEAD"),
+        paths,
+      });
+    }
+
+    const notes = async () =>
+      (await context.assemble("proj", "main")).text
+        .split("\n")
+        .filter((line) => line.startsWith("_"));
+
+    const commitAll = (message: string, ...paths: string[]) => {
+      git("add", "-A", ...(paths.length > 0 ? ["--", ...paths] : ["."]));
+      git("commit", "-q", "-m", message);
+    };
+
+    it("doesn't take the commit of the summarized work for a change", async () => {
+      await commitFile("src/a.ts", "1");
+      await project();
+      await thread("main", null, "");
+      await writeFile(join(root, "src/a.ts"), "2");
+      await writeFile(join(root, "src/new.ts"), "new");
+      await save(["src/a.ts", "src/new.ts"]);
+
+      // In several commits, the thread file apart
+      commitAll("a", "src/a.ts");
+      expect(await notes()).toEqual([]);
+      commitAll("new", "src/new.ts");
+      expect(await notes()).toEqual([]);
+      commitAll("thread", ".threadmind");
+      expect(await notes()).toEqual([]);
+
+      // Work in progress isn't reported either
+      await writeFile(join(root, "src/a.ts"), "3");
+      expect(await notes()).toEqual([]);
+      commitAll("a changed for real");
+      expect(await notes()).toEqual([
+        "_⚠ 1 commit changed src/a.ts, src/new.ts since this summary was written: check it is still accurate._",
+      ]);
+    });
+
+    it("reports changes made between the save and its commit", async () => {
+      await commitFile("src/a.ts", "1");
+      await project();
+      await thread("main", null, "");
+      await save(["src/a.ts"]);
+      await writeFile(join(root, "src/a.ts"), "2");
+      commitAll("change, then summary, together");
+
+      expect(await notes()).toEqual([
+        "_⚠ 1 commit changed src/a.ts since this summary was written: check it is still accurate._",
+      ]);
+    });
+
+    it("stays quiet after a squash that lost the recorded commit", async () => {
+      await commitFile("src/a.ts", "1");
+      git("checkout", "-q", "-b", "feature");
+      await commitFile("src/a.ts", "2");
+      await project();
+      await thread("main", null, "");
+      await save(["src/a.ts"]);
+      commitAll("summary");
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--squash", "feature");
+      git("commit", "-q", "-m", "squashed");
+      git("branch", "-q", "-D", "feature");
+      git("reflog", "expire", "--expire=now", "--all");
+      git("gc", "-q", "--prune=now");
+      expect(await notes()).toEqual([]);
+
+      await commitFile("src/a.ts", "3");
+      expect((await notes())[0]).toContain("1 commit changed src/a.ts");
+    });
+
+    it("names only a few of many paths", async () => {
+      await commitFile("a.txt", "1");
+      await project();
+      const written = git("rev-parse", "HEAD");
+      await thread("main", null, "Files.", {
+        commit: written,
+        paths: ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"],
+      });
+      await commitFile("a.txt", "2");
+
+      expect((await notes())[0]).toContain("changed a.txt, b.txt, c.txt and 2 more since");
     });
 
     it("warns about commits missing from the history", async () => {

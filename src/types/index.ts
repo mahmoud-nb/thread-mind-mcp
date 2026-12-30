@@ -11,10 +11,14 @@ export interface ThreadMetadata {
   status?: ThreadStatus;
   /** Git branch the thread is linked to */
   branch?: string;
+  /** When the summary was last saved; updatedAt also moves with the rest */
+  savedAt?: string;
   /** HEAD commit when the summary was last written */
   commit?: string;
   /** Files or directories the summary covers, to detect outdated summaries */
   paths?: string[];
+  /** Fingerprint of the content of `paths` when the summary was last written */
+  snapshot?: string;
   /** Parent thread the thread was merged into */
   mergedInto?: string;
 }
@@ -104,6 +108,10 @@ export interface StorageService {
   readProjectConfig(projectId: string): Promise<ProjectConfig>;
   writeProjectConfig(config: ProjectConfig): Promise<void>;
   listProjects(): Promise<ProjectConfig[]>;
+  /** IDs of the project files that can't be read, e.g. left in a merge conflict */
+  damagedProjects(): Promise<string[]>;
+  /** Path of a thread's file */
+  threadPath(projectId: string, threadId: string): Promise<string>;
   readThread(projectId: string, threadId: string): Promise<ThreadNode>;
   writeThread(projectId: string, node: ThreadNode): Promise<void>;
   deleteThread(projectId: string, threadId: string): Promise<void>;

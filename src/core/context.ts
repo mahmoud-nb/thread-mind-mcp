@@ -1,6 +1,13 @@
+import { relative, sep } from "node:path";
 import { buildTree } from "./storage.js";
 import { inheritedSummary } from "./summary.js";
-import { commitsSince, headCommit } from "./git.js";
+import {
+  commitRecording,
+  commitsSince,
+  headCommit,
+  headFingerprint,
+  workFingerprint,
+} from "./git.js";
 import type {
   StorageService,
   ContextService,
@@ -79,13 +86,17 @@ export class ContextServiceImpl implements ContextService {
 
     // Staleness checks need git: skip them where it doesn't answer
     const root = await this.storage.workspaceRoot();
-    const canCheck =
-      chain.some((id) => byId.get(id)!.metadata.commit) &&
-      (await headCommit(root)) !== null;
+    const head = chain.some((id) => byId.get(id)!.metadata.commit)
+      ? await headCommit(root)
+      : null;
     const notes = await Promise.all(
-      chain.map((id) =>
-        canCheck ? stalenessNote(root, byId.get(id)!.metadata) : null
-      )
+      chain.map(async (id) => {
+        const { metadata } = byId.get(id)!;
+        // Nothing was committed since
+        if (!head || !metadata.commit || metadata.commit === head) return null;
+        const file = relative(root, await this.storage.threadPath(projectId, id));
+        return stalenessNote(root, file.split(sep).join("/"), metadata);
+      })
     );
 
     const sections: Section[] = [];
@@ -143,25 +154,53 @@ export class ContextServiceImpl implements ContextService {
   }
 }
 
+/** Paths named in a warning, which is read again at every session. */
+const MAX_LISTED_PATHS = 3;
+
 /**
- * A warning for summaries that code changes may have made outdated, based on
- * the commit recorded when the summary was written.
+ * A warning for summaries that code changes may have made outdated. Work is
+ * usually committed after its summary is saved: committing it is not a change.
  */
 async function stalenessNote(
   root: string,
+  file: string,
   metadata: ThreadMetadata
 ): Promise<string | null> {
-  if (!metadata.commit) return null;
-
+  const commit = metadata.commit!;
   const paths = metadata.paths ?? [];
-  const count = await commitsSince(root, metadata.commit, paths);
-  if (count === null) {
-    return `_⚠ Written on commit ${metadata.commit.slice(0, 7)}, which is not in this repository's history: check this summary is still accurate._`;
+  const compared = paths.length > 0 && metadata.snapshot !== undefined;
+
+  if (compared) {
+    // The covered files are as the summary knew them, all committed or not yet
+    if ((await headFingerprint(root, paths)) === metadata.snapshot) return null;
+    if ((await workFingerprint(root, paths)) === metadata.snapshot) return null;
   }
+
+  // The commit that holds the summary usually holds the work it describes. It
+  // also stands in for a recorded commit lost to a squash or a rebase.
+  const recording = await commitRecording(root, file, commit);
+  let count = recording ? await commitsSince(root, recording, paths) : null;
+  // The files did change, so it was before the summary got committed
+  if (count === null || (compared && count === 0)) {
+    count = await commitsSince(root, commit, paths);
+  }
+
   if (count === 0) return null;
+  const changed = listPaths(paths);
+  if (count === null) {
+    return compared
+      ? `_⚠ ${changed} changed since this summary was written: check it is still accurate._`
+      : `_⚠ Written on commit ${commit.slice(0, 7)}, which is not in this repository's history: check this summary is still accurate._`;
+  }
 
   const commits = count === 1 ? "1 commit" : `${count} commits`;
   return paths.length > 0
-    ? `_⚠ ${commits} changed ${paths.join(", ")} since this summary was written: check it is still accurate._`
+    ? `_⚠ ${commits} changed ${changed} since this summary was written: check it is still accurate._`
     : `_Written ${commits} ago._`;
+}
+
+function listPaths(paths: string[]): string {
+  const shown = paths.slice(0, MAX_LISTED_PATHS).join(", ");
+  const more = paths.length - MAX_LISTED_PATHS;
+  return more > 0 ? `${shown} and ${more} more` : shown;
 }

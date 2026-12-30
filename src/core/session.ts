@@ -91,7 +91,10 @@ export class SessionServiceImpl implements SessionService {
   /** A repository with a single project needs no selection, e.g. after a fresh clone. */
   private async onlyProject(): Promise<string | null> {
     const projects = await this.storage.listProjects();
-    return projects.length === 1 ? projects[0].id : null;
+    if (projects.length !== 1) return null;
+    // Another project that can't be read may be the right one
+    const damaged = await this.storage.damagedProjects();
+    return damaged.length === 0 ? projects[0].id : null;
   }
 
   async branchToLink(projectId: string): Promise<string | null> {

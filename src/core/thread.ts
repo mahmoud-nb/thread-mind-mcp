@@ -2,6 +2,7 @@ import { normalizeTitle, slugify } from "./ids.js";
 import { nowIso } from "./clock.js";
 import { buildTree } from "./storage.js";
 import { updateSection } from "./summary.js";
+import { workFingerprint } from "./git.js";
 import type {
   SessionService,
   StorageService,
@@ -136,11 +137,10 @@ export class ThreadServiceImpl implements ThreadService {
             opts.replaceSection ?? false
           )
         : content;
-      node.metadata.updatedAt = nowIso();
-      if (opts.commit) node.metadata.commit = opts.commit;
       if (opts.paths) {
         node.metadata.paths = opts.paths.length > 0 ? opts.paths : undefined;
       }
+      await this.markSaved(node, opts.commit);
 
       await this.storage.writeThread(projectId, node);
       return node;
@@ -164,6 +164,7 @@ export class ThreadServiceImpl implements ThreadService {
     return this.storage.withLock(async () => {
       const node = await this.readExisting(projectId, threadId);
       assertOwner(node, author, mode, "change the status of");
+      keepSavedAt(node);
 
       if (status === "active") {
         delete node.metadata.status;
@@ -207,14 +208,13 @@ export class ThreadServiceImpl implements ThreadService {
       assertOwner(node, author, mode, "merge");
       assertOwner(parent, author, mode, "update");
 
-      const now = nowIso();
       parent.content = parentSummary;
-      parent.metadata.updatedAt = now;
-      if (commit) parent.metadata.commit = commit;
+      await this.markSaved(parent, commit);
 
+      keepSavedAt(node);
       node.metadata.status = "done";
       node.metadata.mergedInto = parentId;
-      node.metadata.updatedAt = now;
+      node.metadata.updatedAt = nowIso();
 
       await this.storage.writeThread(projectId, parent);
       await this.storage.writeThread(projectId, node);
@@ -313,6 +313,7 @@ export class ThreadServiceImpl implements ThreadService {
         );
       }
 
+      keepSavedAt(node);
       // Descendants follow automatically: they point at this thread
       await this.storage.writeThread(projectId, {
         ...node,
@@ -323,6 +324,21 @@ export class ThreadServiceImpl implements ThreadService {
         },
       });
     });
+  }
+
+  /** Record when, and on which state of the code, a summary was written. */
+  private async markSaved(node: ThreadNode, commit?: string): Promise<void> {
+    const { metadata } = node;
+    metadata.updatedAt = nowIso();
+    metadata.savedAt = metadata.updatedAt;
+    if (commit) metadata.commit = commit;
+    const fingerprint = commit
+      ? await workFingerprint(
+          await this.storage.workspaceRoot(),
+          metadata.paths ?? []
+        )
+      : null;
+    metadata.snapshot = fingerprint ?? undefined;
   }
 
   private async readExisting(
@@ -377,6 +393,20 @@ const STATUS_LABELS: Record<ThreadStatus, string> = {
   abandoned: "Abandoned",
 };
 
+/**
+ * When a thread's summary was last saved, or the thread created before its
+ * first save. Files written before 0.6.1 only have updatedAt.
+ */
+export function summarySavedAt({ metadata, content }: ThreadNode): string {
+  if (metadata.savedAt) return metadata.savedAt;
+  return content.trim() ? metadata.updatedAt : metadata.createdAt;
+}
+
+/** Before a change that isn't a save: keep the date of the last one. */
+function keepSavedAt(node: ThreadNode): void {
+  if (node.content.trim()) node.metadata.savedAt = summarySavedAt(node);
+}
+
 /** IDs of the session's project threads that start with a typed prefix. */
 export async function completeThreadIds(
   storage: StorageService,
@@ -406,8 +436,12 @@ function assertOwner(
   action: string
 ): void {
   if (mode === "team" && node.metadata.author !== author) {
+    const advice =
+      action === "update"
+        ? ". Record your work in a child thread instead (thread_create)."
+        : "";
     throw new Error(
-      `Cannot ${action} thread "${node.metadata.id}": owned by "${node.metadata.author}", you are "${author}"`
+      `Cannot ${action} thread "${node.metadata.id}": owned by "${node.metadata.author}", you are "${author}"${advice}`
     );
   }
 }

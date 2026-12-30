@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createServices } from "../services.js";
+import { summarySavedAt } from "../core/thread.js";
 import { DATA_DIR_NAME } from "../core/workspace.js";
 import { hookSettings } from "./settings.js";
 import { SessionCache } from "./session-cache.js";
@@ -53,17 +54,18 @@ export async function statusLine(
   const services = createServices(join(root, DATA_DIR_NAME));
   const active = await services.session.active();
   if (!active) return "";
-  const { metadata, content } = await services.storage.readThread(
+  const thread = await services.storage.readThread(
     active.projectId,
     active.threadId
   );
+  const { metadata, content } = thread;
 
   const parts = [
     `🧵 ${active.threadId}${metadata.status ? ` [${metadata.status}]` : ""}`,
   ];
   if (active.branch) parts.push(active.branch);
   parts.push(
-    content.trim() ? `saved ${ago(metadata.updatedAt, now)}` : "no summary yet"
+    content.trim() ? `saved ${ago(summarySavedAt(thread), now)}` : "no summary yet"
   );
 
   const watch = sessionId ? await cache.readWatch(sessionId) : null;

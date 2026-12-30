@@ -99,9 +99,51 @@ export function inheritedSummary(content: string): string {
   );
 }
 
+/** Split a section into its list items (with their continuation lines) and paragraphs. */
+function splitItems(text: string): string[] {
+  const items: string[] = [];
+  let open = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) {
+      open = false;
+    } else if (!open || /^(?:[-*+]|\d+[.)])\s/.test(line)) {
+      items.push(line);
+      open = true;
+    } else {
+      items[items.length - 1] += `\n${line}`;
+    }
+  }
+  return items;
+}
+
+/** What makes two items the same: their words, not their bullet or spacing. */
+function itemKey(item: string): string {
+  return item
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/\s+/g, " ")
+    .replace(/[\s.;,]+$/, "")
+    .toLowerCase();
+}
+
+/** The part of an addition that a section doesn't already hold. */
+function newItems(body: string, addition: string): string {
+  // Blank lines and bullets mean something else inside a code block
+  if (/^\s*(```|~~~)/m.test(addition)) return addition;
+  const known = new Set(splitItems(body).map(itemKey));
+  const items = splitItems(addition);
+  const kept = items.filter((item) => {
+    const key = itemKey(item);
+    if (known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
+  return kept.length === items.length ? addition : kept.join("\n");
+}
+
 /**
- * Append text to one section of a summary, or replace that section. A missing
- * section is created at its place in the canonical order.
+ * Append text to one section of a summary, leaving out the items it already
+ * holds, or replace that section. A missing section is created at its place
+ * in the canonical order.
  */
 export function updateSection(
   content: string,
@@ -115,7 +157,12 @@ export function updateSection(
 
   if (existing) {
     const body = existing.body.trim();
-    existing.body = replace || !body ? addition : `${body}\n${addition}`;
+    if (replace || !body) {
+      existing.body = addition;
+    } else {
+      const added = newItems(body, addition);
+      existing.body = added ? `${body}\n${added}` : body;
+    }
     return renderBlocks(blocks);
   }
 

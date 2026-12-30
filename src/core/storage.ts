@@ -1,4 +1,5 @@
 import {
+  copyFile,
   readFile,
   writeFile,
   mkdir,
@@ -30,6 +31,9 @@ const DEFAULT_STATE: AppState = {
   author: "",
   version: 1,
 };
+
+/** Copy of a config.json that could not be parsed. */
+const DAMAGED_CONFIG = "config.damaged.tmp";
 
 export class StorageServiceImpl implements StorageService {
   private readonly dataDir: () => Promise<string>;
@@ -107,10 +111,23 @@ export class StorageServiceImpl implements StorageService {
 
   async readConfig(): Promise<AppState> {
     const filePath = await this.resolve("config.json");
+    let raw: string;
     try {
-      const raw = await readFile(filePath, "utf-8");
+      raw = await retryTransient(() => readFile(filePath, "utf-8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { ...DEFAULT_STATE };
+      }
+      // Unreadable for now: starting over would erase it at the next write
+      throw error;
+    }
+    try {
       return { ...DEFAULT_STATE, ...JSON.parse(raw) };
     } catch {
+      // Damaged: start over, but keep a copy (ignored by git, like *.tmp)
+      await copyFile(filePath, await this.resolve(DAMAGED_CONFIG)).catch(
+        () => {}
+      );
       return { ...DEFAULT_STATE };
     }
   }
@@ -126,7 +143,17 @@ export class StorageServiceImpl implements StorageService {
 
   async readProjectConfig(projectId: string): Promise<ProjectConfig> {
     const raw = await readFile(await this.projectFile(projectId), "utf-8");
-    return JSON.parse(raw) as ProjectConfig;
+    try {
+      const config: unknown = JSON.parse(raw);
+      if (typeof config === "object" && config !== null) {
+        return config as ProjectConfig;
+      }
+    } catch {
+      // Reported below
+    }
+    throw new Error(
+      `The project file .threadmind/projects/${projectId}.json can't be read, maybe because of an unresolved merge conflict: fix it first.`
+    );
   }
 
   async writeProjectConfig(config: ProjectConfig): Promise<void> {
@@ -137,19 +164,39 @@ export class StorageServiceImpl implements StorageService {
   }
 
   async listProjects(): Promise<ProjectConfig[]> {
-    const dir = await this.resolve("projects");
+    return (await this.scanProjects()).projects;
+  }
+
+  async damagedProjects(): Promise<string[]> {
+    return (await this.scanProjects()).damaged;
+  }
+
+  /** Read every project file, setting aside the ones that can't be read. */
+  private async scanProjects(): Promise<{
+    projects: ProjectConfig[];
+    damaged: string[];
+  }> {
+    let files: string[];
     try {
-      const files = await readdir(dir);
-      const configs: ProjectConfig[] = [];
-      for (const file of files) {
-        if (!file.endsWith(".json")) continue;
-        const raw = await readFile(join(dir, file), "utf-8");
-        configs.push(JSON.parse(raw) as ProjectConfig);
-      }
-      return configs;
+      files = await readdir(await this.resolve("projects"));
     } catch {
-      return [];
+      return { projects: [], damaged: [] };
     }
+
+    const projects: ProjectConfig[] = [];
+    const damaged: string[] = [];
+    for (const file of files) {
+      if (!file.endsWith(".json")) continue;
+      const id = file.slice(0, -".json".length);
+      if (!ID_PATTERN.test(id)) continue;
+      try {
+        // The file name is the identity, as for threads
+        projects.push({ ...(await this.readProjectConfig(id)), id });
+      } catch {
+        damaged.push(id);
+      }
+    }
+    return { projects, damaged };
   }
 
   // --- Threads ---
@@ -186,6 +233,10 @@ export class StorageServiceImpl implements StorageService {
   async threadExists(projectId: string, threadId: string): Promise<boolean> {
     const filePath = await this.threadFile(projectId, threadId);
     return exists(filePath);
+  }
+
+  async threadPath(projectId: string, threadId: string): Promise<string> {
+    return this.threadFile(projectId, threadId);
   }
 
   async listThreads(projectId: string): Promise<ThreadNode[]> {
@@ -294,7 +345,7 @@ export class StorageServiceImpl implements StorageService {
       } finally {
         await handle.close();
       }
-      await renameWithRetry(tmpPath, filePath);
+      await retryTransient(() => rename(tmpPath, filePath));
     } catch (error) {
       await unlink(tmpPath).catch(() => {});
       throw error;
@@ -340,14 +391,13 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * On Windows, replacing a file fails transiently while another process
- * (antivirus, indexer, editor) holds it open.
+ * On Windows, replacing or reading a file fails transiently while another
+ * process (antivirus, indexer, editor, another session) holds it open.
  */
-async function renameWithRetry(from: string, to: string): Promise<void> {
+async function retryTransient<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rename(from, to);
-      return;
+      return await run();
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       const transient =

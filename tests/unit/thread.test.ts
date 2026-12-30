@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StorageServiceImpl } from "../../src/core/storage.js";
-import { ThreadServiceImpl } from "../../src/core/thread.js";
+import { ThreadServiceImpl, summarySavedAt } from "../../src/core/thread.js";
 
 let tempDir: string;
 let storage: StorageServiceImpl;
@@ -406,6 +406,44 @@ describe("ThreadService", () => {
       await expect(rebase("feature-a", "feature-b", "bob", "team")).rejects.toThrow(
         "Cannot rebase thread"
       );
+    });
+  });
+
+  describe("saved date", () => {
+    const save = (threadId: string) =>
+      threadService.updateSummary({
+        projectId: "proj",
+        threadId,
+        content: "Summary.",
+        author: "test-user",
+        mode: "solo",
+      });
+    const read = (id: string) => storage.readThread("proj", id);
+
+    it("only moves when the summary is saved", async () => {
+      const node = await create("Auth");
+      expect(summarySavedAt(node)).toBe(node.metadata.createdAt);
+      await create("Api");
+
+      const saved = await save("auth");
+      expect(saved.metadata.savedAt).toBe(saved.metadata.updatedAt);
+
+      await threadService.rebase({ projectId: "proj", threadId: "auth", newParentId: "api", author: "test-user", mode: "solo" });
+      await threadService.setStatus({ projectId: "proj", threadId: "auth", status: "done", author: "test-user", mode: "solo" });
+      const after = await read("auth");
+      expect(after.metadata.updatedAt > saved.metadata.updatedAt).toBe(true);
+      expect(summarySavedAt(after)).toBe(saved.metadata.savedAt);
+    });
+
+    it("is kept for files written before it existed", async () => {
+      await create("Api");
+      const old = await read("main");
+      old.content = "Summary.";
+      await storage.writeThread("proj", old);
+      expect(summarySavedAt(await read("main"))).toBe("2026-01-01T00:00:00Z");
+
+      await threadService.setStatus({ projectId: "proj", threadId: "main", status: "active", reason: "again", author: "test-user", mode: "solo" });
+      expect(summarySavedAt(await read("main"))).toBe("2026-01-01T00:00:00Z");
     });
   });
 });

@@ -1,12 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  commitRecording,
   commitsSince,
   currentBranch,
   headCommit,
+  headFingerprint,
   isBaseBranch,
+  workFingerprint,
 } from "../../src/core/git.js";
 import { commitFile, git } from "../helpers/git.js";
 
@@ -76,5 +79,50 @@ describe("git helpers", () => {
     await commitFile(repo, "a.txt", "1");
     expect(await commitsSince(repo, "--output=pwned")).toBeNull();
     expect(await commitsSince(repo, "0123456789abcdef0123456789abcdef01234567")).toBeNull();
+  });
+
+  it("fingerprints a content the same before and after it is committed", async () => {
+    git(repo, "init", "-q", "-b", "main");
+    await commitFile(repo, "app/src/a.ts", "1\n");
+    await commitFile(repo, "app/src/gone.ts", "1\n");
+    // ThreadMind may live in a sub-directory of the repository
+    const app = join(repo, "app");
+    const before = await headFingerprint(app, ["src"]);
+    expect(await workFingerprint(app, ["src"])).toBe(before);
+
+    await writeFile(join(app, "src/a.ts"), "2\n");
+    await writeFile(join(app, "src/é new.ts"), "new\n");
+    await rm(join(app, "src/gone.ts"));
+    const work = await workFingerprint(app, ["src"]);
+    expect(work).not.toBeNull();
+    expect(work).not.toBe(before);
+    expect(await headFingerprint(app, ["src"])).toBe(before);
+
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "same content");
+    expect(await headFingerprint(app, ["src"])).toBe(work);
+    expect(await workFingerprint(app, ["src"])).toBe(work);
+  });
+
+  it("has no fingerprint for paths that match no file", async () => {
+    expect(await workFingerprint(repo, ["src"])).toBeNull();
+    git(repo, "init", "-q", "-b", "main");
+    await commitFile(repo, "src/a.ts", "1");
+    for (const paths of [[], ["missing"], ["src/**/*.ts"], ["../outside"], ["--help"]]) {
+      expect(await workFingerprint(repo, paths), String(paths)).toBeNull();
+      expect(await headFingerprint(repo, paths), String(paths)).toBeNull();
+    }
+  });
+
+  it("finds the commit that brought a recorded hash into a file", async () => {
+    git(repo, "init", "-q", "-b", "main");
+    const hash = "a".repeat(40);
+    await commitFile(repo, "thread.md", "commit: none");
+    expect(await commitRecording(repo, "thread.md", hash)).toBeNull();
+    const recording = await commitFile(repo, "thread.md", `commit: ${hash}`);
+    await commitFile(repo, "thread.md", `commit: ${hash}\nstatus: done`);
+
+    expect(await commitRecording(repo, "thread.md", hash)).toBe(recording);
+    expect(await commitRecording(repo, "thread.md", "--all")).toBeNull();
   });
 });

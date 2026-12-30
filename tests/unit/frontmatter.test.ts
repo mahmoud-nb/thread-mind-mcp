@@ -209,4 +209,20 @@ More content.`;
     expect(result.metadata.parentId).toBeNull();
     expect(result.content).toBe("Line 1\r\nLine 2");
   });
+
+  it("round-trips the saved date and the fingerprint of the paths", () => {
+    const metadata = {
+      id: "a",
+      title: "A",
+      parentId: null,
+      author: "me",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-03T00:00:00.000Z",
+      savedAt: "2026-01-02T00:00:00.000Z",
+      commit: "3f2a9c1e5b7d4a8f0c6e2b1d9a7f5c3e1b0d8a6f",
+      paths: ["src/auth"],
+      snapshot: "9124ff4eb43f83d2",
+    };
+    expect(parseFrontmatter(serializeFrontmatter(metadata, "x")).metadata).toEqual(metadata);
+  });
 });

@@ -88,4 +88,24 @@ describe("updateSection", () => {
   it("structures an empty summary", () => {
     expect(updateSection("", "decisions", "- a", false)).toBe("## Decisions\n- a");
   });
+
+  it("leaves out the items a section already holds", () => {
+    const content = "## Decisions\n- PostgreSQL via Prisma\n- JWT, 15 min";
+    const add = (text: string) => updateSection(content, "decisions", text, false);
+
+    expect(add("- PostgreSQL via Prisma")).toBe(content);
+    expect(add("* postgresql  via Prisma.")).toBe(content);
+    expect(add("- PostgreSQL via Prisma\n- Redis for sessions")).toBe(
+      `${content}\n- Redis for sessions`
+    );
+    // Not the same item: it says more
+    expect(add("- PostgreSQL via Prisma\n  - except reports: raw SQL")).toBe(
+      `${content}\n- PostgreSQL via Prisma\n  - except reports: raw SQL`
+    );
+  });
+
+  it("keeps code blocks as they are", () => {
+    const code = "```sh\n- a\n\n- a\n```";
+    expect(updateSection("## State\n- a", "state", code, false)).toBe(`## State\n- a\n${code}`);
+  });
 });

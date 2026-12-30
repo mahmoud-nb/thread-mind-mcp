@@ -330,4 +330,37 @@ describe("StorageService", () => {
       expect((await storage.readConfig()).version).toBe(2);
     });
   });
+
+  describe("damaged files", () => {
+    const projectFile = (id: string) => join(tempDir, "projects", `${id}.json`);
+    const config = { title: "Shop", systemContext: "", mode: "solo" as const, rootThreadId: "main" };
+
+    it("sets aside a project that can't be read, not the others", async () => {
+      await storage.writeProjectConfig({ id: "shop", ...config });
+      await writeFile(projectFile("blog"), "<<<<<<< HEAD\n{");
+      await writeFile(projectFile("empty"), "null");
+
+      expect((await storage.listProjects()).map((p) => p.id)).toEqual(["shop"]);
+      expect(await storage.damagedProjects()).toEqual(["blog", "empty"]);
+      await expect(storage.readProjectConfig("blog")).rejects.toThrow(
+        ".threadmind/projects/blog.json can't be read"
+      );
+    });
+
+    it("keeps a copy of a config.json it can't parse", async () => {
+      await writeFile(join(tempDir, "config.json"), '{ "author": "me-1", ');
+      expect((await storage.readConfig()).author).toBe("");
+      await storage.writeConfig({ ...(await storage.readConfig()), author: "me-2" });
+
+      expect((await storage.readConfig()).author).toBe("me-2");
+      expect(await readFile(join(tempDir, "config.damaged.tmp"), "utf-8")).toContain("me-1");
+      // Like the other temporary files, it stays out of git
+      expect(await readFile(join(tempDir, ".gitignore"), "utf-8")).toContain("*.tmp");
+    });
+
+    it("doesn't take an unreadable config.json for a missing one", async () => {
+      await mkdir(join(tempDir, "config.json"));
+      await expect(storage.readConfig()).rejects.toThrow();
+    });
+  });
 });

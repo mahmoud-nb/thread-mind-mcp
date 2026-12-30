@@ -47,7 +47,13 @@ export function parseFrontmatter(raw: string): {
   if (STATUSES.includes(status) && status !== "active") {
     metadata.status = status;
   }
-  for (const key of ["branch", "commit", "mergedInto"] as const) {
+  for (const key of [
+    "savedAt",
+    "branch",
+    "commit",
+    "snapshot",
+    "mergedInto",
+  ] as const) {
     const value = readValue(fields[key]);
     if (value) metadata[key] = value;
   }
@@ -72,6 +78,7 @@ export function serializeFrontmatter(
   ];
 
   // Optional fields are only written when set, so older files stay unchanged
+  if (metadata.savedAt) lines.push(`savedAt: ${formatValue(metadata.savedAt)}`);
   if (metadata.status && metadata.status !== "active") {
     lines.push(`status: ${metadata.status}`);
   }
@@ -79,6 +86,9 @@ export function serializeFrontmatter(
   if (metadata.commit) lines.push(`commit: ${formatValue(metadata.commit)}`);
   if (metadata.paths && metadata.paths.length > 0) {
     lines.push(`paths: ${JSON.stringify(metadata.paths)}`);
+  }
+  if (metadata.snapshot) {
+    lines.push(`snapshot: ${formatValue(metadata.snapshot)}`);
   }
   if (metadata.mergedInto) {
     lines.push(`mergedInto: ${formatValue(metadata.mergedInto)}`);
