@@ -1,3 +1,15 @@
+# [0.7.0](https://github.com/mahmoud-nb/thread-mind-mcp/compare/v0.6.1...v0.7.0) (2026-12-30)
+
+
+### Bug Fixes
+
+* **plugin:** keep counting unsaved work when the organizer's answer is unusable ([4462f02](https://github.com/mahmoud-nb/thread-mind-mcp/commit/4462f0261211b7fdb769f0dbe734ba8509984ce7))
+
+
+### Features
+
+* **context:** name the other threads, and why closed ones ended ([4f8fae9](https://github.com/mahmoud-nb/thread-mind-mcp/commit/4f8fae9f9e059979db84179eb76744c8e96d9d30))
+* **plugin:** organize the threads in the background ([c8cdfc1](https://github.com/mahmoud-nb/thread-mind-mcp/commit/c8cdfc1bb3be14bf301bacf50c9c13f7c581a193))
 ## [0.6.1](https://github.com/mahmoud-nb/thread-mind-mcp/compare/v0.6.0...v0.6.1) (2026-12-30)
 
 
