@@ -9,7 +9,7 @@
 // Needs Claude Code signed in (`claude auth login`). Set CLAUDE_PATH when
 // `claude` isn't on the PATH.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -43,6 +43,10 @@ try {
   const { id: projectId } = await services.project.create({ title: values.title });
   await services.session.selectThread(projectId, "main");
   await services.stats.recordOrganizer("eval", { organizedBytes: 0, transcriptPath, projectId });
+  // Edited files are named from the project's folder; git is only read there
+  const root = projectFolder(transcriptPath);
+  if (root) services.storage.workspaceRoot = async () => root;
+  services.session.branchToLink = async () => null;
   const organizer = new Organizer(services, { paths: () => [], forget: () => {} }, PASS_CHARS);
 
   let cost = 0;
@@ -51,6 +55,11 @@ try {
     if (!request) break;
     const started = Date.now();
     const answer = await ask(request);
+    if (answer.failed) {
+      organizer.failed(request.pass, true);
+      say(`Pass ${i}: no usable answer (${answer.failed})`);
+      continue;
+    }
     const usage = answer.usage ?? {};
     const input = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     cost += answer.total_cost_usd ?? 0;
@@ -69,14 +78,28 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
+/** The folder a transcript was recorded in. */
+function projectFolder(path) {
+  const buffer = Buffer.alloc(256 * 1024);
+  const file = openSync(path, "r");
+  const size = readSync(file, buffer, 0, buffer.length, 0);
+  closeSync(file);
+  const cwd = /"cwd":("(?:[^"\\]|\\.)*")/.exec(buffer.toString("utf-8", 0, size));
+  return cwd && JSON.parse(cwd[1]);
+}
+
 function ask({ system, prompt, schema }) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.env.CLAUDE_PATH ?? "claude",
       ["-p", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--tools", "",
-        "--model", values.model, "--max-budget-usd", "0.25", "--output-format", "json",
+        "--model", values.model, "--effort", "low", "--max-budget-usd", "0.25", "--output-format", "json",
         "--system-prompt", system, "--json-schema", JSON.stringify(schema)],
-      { cwd: dir, windowsHide: true }
+      {
+        cwd: dir,
+        windowsHide: true,
+        env: { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "10000" },
+      }
     );
     let out = "";
     child.stdout.on("data", (chunk) => (out += chunk));
@@ -84,8 +107,11 @@ function ask({ system, prompt, schema }) {
     child.on("close", () => {
       try {
         const answer = JSON.parse(out);
-        if (answer.is_error) reject(new Error(answer.result));
-        else resolve(answer);
+        if (/authenticat|log ?in/i.test(answer.is_error ? answer.result ?? "" : "")) {
+          reject(new Error(answer.result));
+        } else {
+          resolve(answer.is_error ? { failed: answer.result ?? answer.subtype } : answer);
+        }
       } catch {
         reject(new Error(out.slice(0, 500) || "claude gave no answer"));
       }

@@ -102,9 +102,9 @@ A short notification says what changed. Reminders stop, and Claude is told not t
 
 **`tm:undo`** takes the last changes back, and again for the ones before, up to 20. A thread changed since is left as it is.
 
-**What the model reads:** your messages, Claude's answers, the names of the edited files, commit messages, the thread tree and its summaries. Tool outputs, such as the content of files, are left out. It is called with your Claude Code sign-in, so it counts in your usage: about 6,500 tokens read and 2,500 written each time, measured with Haiku on three real projects. `tm:stats` shows the total.
+**What the model reads:** your messages, Claude's answers, the names of the edited files, commit messages, the thread tree and its summaries. Tool outputs, such as the content of files, are left out. It is called with your Claude Code sign-in, so it counts in your usage: with Haiku, 6,000 to 10,000 tokens read and 2,000 to 3,000 written each time on three real projects, about a third of a US cent at list prices. `tm:stats` shows the total.
 
-**What it can't do:** delete, merge or close a thread, change a teammate's thread, or write anything outside of `.threadmind/`. When a topic looks finished, the notification suggests `tm:merge` or `tm:done`. Lines that look like passwords, tokens or keys are dropped.
+**What it can't do:** delete, merge or close a thread, change a teammate's thread, or write anything outside of `.threadmind/`. When a topic looks finished, the notification suggests `tm:merge` or `tm:done`. Lines that look like passwords, tokens or keys are dropped, and e-mail addresses are masked. It can't tell what is confidential, though: in a public repository, read the summaries before you commit them, or keep `.threadmind/` out of git, as prices or strategy discussed with Claude may be in there.
 
 A repository needs a ThreadMind project first (`tm:project <title>`). The option is off by default: read the first summaries it writes with `git diff .threadmind/`, and choose `sonnet` as the model if Haiku isn't careful enough.
 

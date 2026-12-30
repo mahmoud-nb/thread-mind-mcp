@@ -102,9 +102,9 @@ Une courte notification dit ce qui a changé. Les rappels s'arrêtent, et Claude
 
 **`tm:undo`** annule les derniers changements, puis les précédents si vous le relancez, jusqu'à 20. Un thread modifié depuis reste tel quel.
 
-**Ce que lit le modèle :** vos messages, les réponses de Claude, les noms des fichiers modifiés, les messages de commit, l'arbre des threads et ses résumés. Les sorties d'outils, comme le contenu des fichiers, sont laissées de côté. Il est appelé avec votre connexion Claude Code et compte donc dans votre consommation : environ 6 500 tokens lus et 2 500 écrits à chaque fois, mesurés avec Haiku sur trois projets réels. `tm:stats` affiche le total.
+**Ce que lit le modèle :** vos messages, les réponses de Claude, les noms des fichiers modifiés, les messages de commit, l'arbre des threads et ses résumés. Les sorties d'outils, comme le contenu des fichiers, sont laissées de côté. Il est appelé avec votre connexion Claude Code et compte donc dans votre consommation : avec Haiku, 6 000 à 10 000 tokens lus et 2 000 à 3 000 écrits à chaque fois sur trois projets réels, soit environ un tiers de centime de dollar au tarif public. `tm:stats` affiche le total.
 
-**Ce qu'il ne peut pas faire :** supprimer, fusionner ou clôturer un thread, modifier le thread d'un collègue, ni écrire quoi que ce soit hors de `.threadmind/`. Quand un sujet semble terminé, la notification propose `tm:merge` ou `tm:done`. Les lignes qui ressemblent à des mots de passe, des tokens ou des clés sont écartées.
+**Ce qu'il ne peut pas faire :** supprimer, fusionner ou clôturer un thread, modifier le thread d'un collègue, ni écrire quoi que ce soit hors de `.threadmind/`. Quand un sujet semble terminé, la notification propose `tm:merge` ou `tm:done`. Les lignes qui ressemblent à des mots de passe, des tokens ou des clés sont écartées, et les adresses e-mail masquées. Il ne sait en revanche pas ce qui est confidentiel : dans un dépôt public, relisez les résumés avant de les commiter, ou gardez `.threadmind/` hors de git, car des tarifs ou une stratégie discutés avec Claude peuvent s'y trouver.
 
 Le dépôt doit déjà avoir un projet ThreadMind (`tm:project <titre>`). L'option est désactivée par défaut : relisez les premiers résumés écrits avec `git diff .threadmind/`, et choisissez le modèle `sonnet` si Haiku n'est pas assez soigneux.
 
