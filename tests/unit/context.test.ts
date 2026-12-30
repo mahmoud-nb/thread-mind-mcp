@@ -145,6 +145,41 @@ describe("ContextService", () => {
     expect(result.text).toContain("## State\n- Login done");
   });
 
+  it("names the other threads, and why closed ones ended", async () => {
+    await project();
+    await thread("main", null, "Root.");
+    await thread("auth", "main", "JWT.", { branch: "feature/auth" });
+    await thread("api", "main", "REST.");
+    await thread("api-tests", "api", "Vitest.", { title: "API tests with Vitest" });
+    await thread("passport", "main", "## Decisions\n- Passport\n- Abandoned: breaks on Node 24", { status: "abandoned" });
+    await thread("old", "main", "x", { status: "done", mergedInto: "main" });
+
+    const { text } = await context.assemble("proj", "auth");
+    expect(text.split("## Other threads\n\n")[1].split("\n").sort()).toEqual([
+      "- api",
+      "- api-tests (API tests with Vitest)",
+      "- passport [abandoned]: breaks on Node 24",
+    ]);
+    // The children of the active thread come first
+    expect((await context.assemble("proj", "api")).text).toContain(
+      "## Other threads\n\n- api-tests (API tests with Vitest)\n"
+    );
+    expect((await context.assemble("proj", "main")).text).toContain("- auth [branch: feature/auth]");
+  });
+
+  it("limits the other threads, and leaves them out first to fit a budget", async () => {
+    await project();
+    await thread("main", null, "Root.");
+    for (let i = 10; i < 25; i++) await thread(`t${i}`, "main", "x");
+    const { text } = await context.assemble("proj", "main");
+    expect(text.match(/^- t\d+$/gm)).toHaveLength(12);
+    expect(text).toContain("- and 3 more: thread_list");
+
+    const small = await context.assemble("proj", "main", { maxTokens: 20 });
+    expect(small.text).toBe("## Thread: Main (active)\n\nRoot.");
+    expect(small.truncated).toBe(false);
+  });
+
   it("marks closed threads", async () => {
     await project();
     await thread("main", null, "Root.");

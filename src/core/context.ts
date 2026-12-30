@@ -8,11 +8,13 @@ import {
   headFingerprint,
   workFingerprint,
 } from "./git.js";
+import { slugify } from "./ids.js";
 import type {
   StorageService,
   ContextService,
   ContextResult,
   ThreadMetadata,
+  ThreadNode,
 } from "../types/index.js";
 
 const MAX_DEPTH = 50;
@@ -119,8 +121,9 @@ export class ContextServiceImpl implements ContextService {
     const system = project.systemContext
       ? `## System Context\n\n${project.systemContext}`
       : null;
+    let index = otherThreads(threads, chain);
     const render = () =>
-      [system, ...sections.map((s) => s.text)]
+      [system, ...sections.map((s) => s.text), index]
         .filter((part): part is string => part !== null)
         .join("\n\n---\n\n");
 
@@ -129,6 +132,10 @@ export class ContextServiceImpl implements ContextService {
     let truncated = false;
 
     if (opts.maxTokens !== undefined) {
+      if (estimateTokens(text) > opts.maxTokens) {
+        index = null;
+        text = render();
+      }
       // Leave out the farthest ancestors first; the active thread stays
       while (
         estimateTokens(text) > opts.maxTokens &&
@@ -152,6 +159,47 @@ export class ContextServiceImpl implements ContextService {
       truncated,
     };
   }
+}
+
+/** Threads named in the context, the closest first. */
+const MAX_INDEXED = 12;
+const MAX_OUTCOME_CHARS = 120;
+
+/**
+ * One line for each thread outside the active one's ancestry: what else is
+ * going on, and why a closed thread ended, so it isn't tried again. Merged
+ * threads are left out: their conclusions are in their parent.
+ */
+function otherThreads(threads: ThreadNode[], chain: string[]): string | null {
+  const active = chain[chain.length - 1];
+  const parent = chain[chain.length - 2];
+  const distance = ({ metadata }: ThreadNode) =>
+    metadata.parentId === active ? 0 : metadata.parentId === parent ? 1 : 2;
+
+  const others = threads
+    .filter((t) => !chain.includes(t.metadata.id) && !t.metadata.mergedInto)
+    .sort(
+      (a, b) =>
+        distance(a) - distance(b) ||
+        b.metadata.updatedAt.localeCompare(a.metadata.updatedAt)
+    );
+  if (others.length === 0) return null;
+
+  const lines = others.slice(0, MAX_INDEXED).map(({ metadata, content }) => {
+    const { id, title, status, branch } = metadata;
+    const label = slugify(title) === id ? id : `${id} (${title})`;
+    const outcome =
+      status &&
+      new RegExp(`^- ${status === "done" ? "Done" : "Abandoned"}: (.+)$`, "m").exec(
+        content
+      )?.[1];
+    return `- ${label}${status ? ` [${status}]` : ""}${branch && !status ? ` [branch: ${branch}]` : ""}${
+      outcome ? `: ${outcome.slice(0, MAX_OUTCOME_CHARS)}` : ""
+    }`;
+  });
+  const more = others.length - lines.length;
+  if (more > 0) lines.push(`- and ${more} more: thread_list`);
+  return `## Other threads\n\n${lines.join("\n")}`;
 }
 
 /** Paths named in a warning, which is read again at every session. */
