@@ -11,7 +11,7 @@ Dans Claude Code :
 /plugin install thread-mind@thread-mind
 ```
 
-Claude Code installe le serveur ThreadMind avec le plugin, puis le lance avec `node` : ni `npx` ni `cmd /c`, sous Windows comme ailleurs. Le plugin demande Claude Code 2.1.271 ou plus récent.
+Claude Code installe le serveur ThreadMind avec le plugin, puis le lance avec `node` : ni `npx` ni `cmd /c`, sous Windows comme ailleurs. Le plugin demande Claude Code 2.1.271 ou plus récent, et 2.1.287 ou plus récent pour [organiser les threads en arrière-plan](#les-threads-organises-en-arriere-plan).
 
 ::: warning
 Si vous aviez configuré ThreadMind à la main (`.mcp.json` ou `claude mcp add`), retirez cette configuration : sinon Claude Code lance deux serveurs ThreadMind.
@@ -19,7 +19,7 @@ Si vous aviez configuré ThreadMind à la main (`.mcp.json` ou `claude mcp add`)
 
 ## Ce qu'il fait
 
-ThreadMind repose sur une seule chose : que l'IA enregistre l'essentiel dans le résumé du thread. Le plugin charge ce résumé au début d'une session, puis vérifie qu'il continue d'être enregistré.
+ThreadMind repose sur une seule chose : que l'IA enregistre l'essentiel dans le résumé du thread. Le plugin charge ce résumé au début d'une session, puis vérifie qu'il continue d'être enregistré, ou [l'enregistre lui-même](#les-threads-organises-en-arriere-plan) si vous l'activez.
 
 ### Le contexte au démarrage
 
@@ -88,6 +88,26 @@ Le plugin note les fichiers que Claude modifie. Quand Claude enregistre le résu
 
 `tm:tree`, `tm:stats`, `/thread-mind:tree` et `/thread-mind:stats` reçoivent leur réponse directement du plugin, sans envoyer la demande à Claude : la réponse est instantanée et ne consomme aucun token. Claude Code l'affiche comme la raison pour laquelle votre message n'a pas été envoyé à Claude.
 
+### Les threads organisés en arrière-plan
+
+Activez **Organize threads in the background** (`auto_organize`) et plus personne n'a besoin d'enregistrer les résumés ni de créer les threads. Après une réponse, quand il y a assez de nouveau, le plugin le transmet à un petit modèle, Haiku par défaut, en dehors de la conversation. ThreadMind peut alors :
+
+- ajouter les décisions et les contraintes au bon thread, et mettre à jour son état et ses prochaines étapes
+- retirer ce que la conversation a rendu caduc
+- ouvrir un thread quand le travail passe à un sujet durable, un seul à la fois, et y suivre la conversation
+- condenser les résumés devenus trop longs
+- reprendre ce qui restait quand vous lancez `/clear` ou fermez Claude Code
+
+Une courte notification dit ce qui a changé. Les rappels s'arrêtent, et Claude sait qu'il n'a plus à enregistrer lui-même.
+
+**`tm:undo`** annule les derniers changements, puis les précédents si vous le relancez, jusqu'à 20. Un thread modifié depuis reste tel quel.
+
+**Ce que lit le modèle :** vos messages, les réponses de Claude, les noms des fichiers modifiés, les messages de commit, l'arbre des threads et ses résumés. Les sorties d'outils, comme le contenu des fichiers, sont laissées de côté. Il est appelé avec votre connexion Claude Code et compte donc dans votre consommation : environ 6 500 tokens lus et 2 500 écrits à chaque fois, mesurés avec Haiku sur trois projets réels. `tm:stats` affiche le total.
+
+**Ce qu'il ne peut pas faire :** supprimer, fusionner ou clôturer un thread, modifier le thread d'un collègue, ni écrire quoi que ce soit hors de `.threadmind/`. Quand un sujet semble terminé, la notification propose `tm:merge` ou `tm:done`. Les lignes qui ressemblent à des mots de passe, des tokens ou des clés sont écartées.
+
+Le dépôt doit déjà avoir un projet ThreadMind (`tm:project <titre>`). L'option est désactivée par défaut : relisez les premiers résumés écrits avec `git diff .threadmind/`, et choisissez le modèle `sonnet` si Haiku n'est pas assez soigneux.
+
 ### Des statistiques mesurées
 
 À la fin d'une session, le plugin lit la taille de la conversation dans son transcript : le prompt du dernier tour et sa réponse, tels que l'API les a comptés. `stats_show` montre alors ce que pesaient réellement les sessions, à côté du contexte chargé par le plugin à leur démarrage :
@@ -111,6 +131,7 @@ Les mesures restent dans `.threadmind/config.json`, qui n'est pas commité. Les 
 | `/thread-mind:summary [ce qu'il faut noter]` | Noter un point dans la bonne section, ou réécrire tout le résumé |
 | `/thread-mind:merge` | Intégrer le thread terminé dans son parent |
 | `/thread-mind:stats` | Afficher les statistiques |
+| `/thread-mind:undo` | Annuler les derniers changements faits en arrière-plan |
 
 Les raccourcis texte `tm:` et les prompts MCP restent disponibles en parallèle.
 
@@ -120,6 +141,8 @@ Réglez-les dans `/config`, sur les lignes du plugin ThreadMind. Elles s'appliqu
 
 | Option | Par défaut | Effet |
 |--------|------------|-------|
+| Organiser les threads en arrière-plan (`auto_organize`) | désactivé | Enregistrer les résumés et ouvrir les threads [sans Claude](#les-threads-organises-en-arriere-plan) |
+| Modèle de l'organisateur (`organizer_model`) | `haiku` | `haiku` ou `sonnet` |
 | Rappels de résumé (`reminders`) | `nudge` | `nudge` : Claude enregistre le résumé lui-même. `warn` : vous seul êtes prévenu. `off` : aucun rappel |
 | Tokens entre deux rappels (`reminder_tokens`) | `50000` | De combien la conversation grandit avant chaque rappel |
 | Dernier rappel avant compaction (`context_threshold`) | `70` | Remplissage de la fenêtre de contexte, en pourcentage, qui déclenche le dernier rappel |
@@ -191,6 +214,7 @@ Si vous changez de branche pendant une session, le thread actif suit, et le plug
 | `Stop` | À la fin de chaque réponse | Outil `threadmind_hook`, événement `stop` |
 | `PreCompact` | Avant une compaction | Outil `threadmind_hook`, événement `pre-compact` |
 | `SessionEnd` | À la fin d'une session | Commande `thread-mind-mcp hook session-end` |
+| Module `organizer.ts` | Après une réponse, au démarrage et après `/clear`, avec `auto_organize` | Appelle le modèle, puis l'outil `threadmind_hook`, événements `organize-…` |
 
 La plupart des hooks appellent l'outil `threadmind_hook` du serveur du plugin (hooks `mcp_tool`) : ils partagent ainsi le thread actif de la session. Claude Code ne rend les serveurs MCP accessibles aux hooks qu'une fois la session démarrée : les hooks qui s'exécutent avant ou après sont donc des commandes ; ils trouvent le projet via `THREADMIND_ROOT`, puis `CLAUDE_PROJECT_DIR`, puis le dossier de la session.
 

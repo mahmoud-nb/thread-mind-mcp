@@ -45,6 +45,21 @@ The Claude Code hooks are subcommands of the same binary; they read the hook inp
 echo '{"session_id":"test","cwd":"'$PWD'","source":"startup"}' | node dist/index.js hook session-start
 ```
 
+### Background organizer
+
+`plugin/hooks/organizer.ts` runs inside Claude Code and only carries messages; everything else is in `src/organizer/`, tested like the rest. After a change to the module, check it with Claude Code itself:
+
+```bash
+claude plugin validate ./plugin
+```
+
+After a change to the prompt, replay a real conversation and read the threads it builds. This needs `claude auth login` and uses a few thousand tokens per pass:
+
+```bash
+npm run build
+node scripts/eval-organizer.mjs ~/.claude/projects/<project>/<session>.jsonl --passes 10 --title "My App"
+```
+
 ### Documentation
 
 ```bash

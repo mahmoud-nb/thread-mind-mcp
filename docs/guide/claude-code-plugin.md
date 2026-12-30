@@ -11,7 +11,7 @@ In Claude Code:
 /plugin install thread-mind@thread-mind
 ```
 
-Claude Code installs the ThreadMind server with the plugin, then runs it with `node`: no `npx` and no `cmd /c` wrapper, on Windows as elsewhere. The plugin needs Claude Code 2.1.271 or later.
+Claude Code installs the ThreadMind server with the plugin, then runs it with `node`: no `npx` and no `cmd /c` wrapper, on Windows as elsewhere. The plugin needs Claude Code 2.1.271 or later, and 2.1.287 or later to [organize threads in the background](#threads-organized-in-the-background).
 
 ::: warning
 If you configured ThreadMind manually before (`.mcp.json` or `claude mcp add`), remove that configuration: otherwise Claude Code runs two ThreadMind servers.
@@ -19,7 +19,7 @@ If you configured ThreadMind manually before (`.mcp.json` or `claude mcp add`), 
 
 ## What it does
 
-ThreadMind depends on one thing: the AI saving what matters in the thread's summary. The plugin loads that summary when a session starts, then watches that it keeps being saved.
+ThreadMind depends on one thing: the AI saving what matters in the thread's summary. The plugin loads that summary when a session starts, then watches that it keeps being saved, or [saves it by itself](#threads-organized-in-the-background) if you turn that on.
 
 ### Context at session start
 
@@ -88,6 +88,26 @@ The plugin notes the files Claude edits. When Claude saves the summary without g
 
 `tm:tree`, `tm:stats`, `/thread-mind:tree` and `/thread-mind:stats` are answered by the plugin directly, without sending the request to Claude: the answer is instant and uses no tokens. Claude Code shows it as the reason your message wasn't sent to Claude.
 
+### Threads organized in the background
+
+Turn on **Organize threads in the background** (`auto_organize`) and nobody has to save summaries or create threads anymore. After an answer, when there is enough new material, the plugin hands it to a small model, Haiku by default, outside of the conversation. ThreadMind then:
+
+- adds the decisions and constraints to the right thread, and updates its state and next steps
+- removes what the conversation proved outdated
+- opens a thread when the work moves to a lasting topic of its own, at most one at a time, and follows the conversation there
+- condenses summaries that grew too long
+- picks up what was left when you use `/clear` or close Claude Code
+
+A short notification says what changed. Reminders stop, and Claude is told not to save by itself.
+
+**`tm:undo`** takes the last changes back, and again for the ones before, up to 20. A thread changed since is left as it is.
+
+**What the model reads:** your messages, Claude's answers, the names of the edited files, commit messages, the thread tree and its summaries. Tool outputs, such as the content of files, are left out. It is called with your Claude Code sign-in, so it counts in your usage: about 6,500 tokens read and 2,500 written each time, measured with Haiku on three real projects. `tm:stats` shows the total.
+
+**What it can't do:** delete, merge or close a thread, change a teammate's thread, or write anything outside of `.threadmind/`. When a topic looks finished, the notification suggests `tm:merge` or `tm:done`. Lines that look like passwords, tokens or keys are dropped.
+
+A repository needs a ThreadMind project first (`tm:project <title>`). The option is off by default: read the first summaries it writes with `git diff .threadmind/`, and choose `sonnet` as the model if Haiku isn't careful enough.
+
 ### Measured statistics
 
 When a session ends, the plugin reads the size of the conversation from its transcript: the prompt of the last turn plus its answer, as the API reported them. `stats_show` then shows what the sessions actually weighed, next to the context the plugin loaded when they started:
@@ -111,6 +131,7 @@ Measurements stay in `.threadmind/config.json`, which is not committed. The last
 | `/thread-mind:summary [what to record]` | Record a point in the right section, or rewrite the whole summary |
 | `/thread-mind:merge` | Fold the finished thread into its parent |
 | `/thread-mind:stats` | Show statistics |
+| `/thread-mind:undo` | Take back the last changes made in the background |
 
 The `tm:` text shortcuts and the MCP prompts keep working alongside.
 
@@ -120,6 +141,8 @@ Set them in `/config`, in the ThreadMind plugin's rows. They apply from the next
 
 | Option | Default | Effect |
 |--------|---------|--------|
+| Organize threads in the background (`auto_organize`) | off | Save summaries and open threads [without Claude](#threads-organized-in-the-background) |
+| Model of the background organizer (`organizer_model`) | `haiku` | `haiku` or `sonnet` |
 | Summary reminders (`reminders`) | `nudge` | `nudge`: Claude saves the summary itself. `warn`: only you are told. `off`: no reminders |
 | Tokens between reminders (`reminder_tokens`) | `50000` | How much the conversation grows before each reminder |
 | Last reminder before compaction (`context_threshold`) | `70` | How full the context window gets, in percent, before the last reminder |
@@ -191,6 +214,7 @@ If you check out another branch during a session, the active thread follows, and
 | `Stop` | At the end of each answer | Tool `threadmind_hook`, event `stop` |
 | `PreCompact` | Before a compaction | Tool `threadmind_hook`, event `pre-compact` |
 | `SessionEnd` | When a session ends | Command `thread-mind-mcp hook session-end` |
+| Module `organizer.ts` | After an answer, at startup and after `/clear`, with `auto_organize` | Calls the model, then tool `threadmind_hook`, events `organize-…` |
 
 Most hooks call the `threadmind_hook` tool of the plugin's own server (`mcp_tool` hooks), so they share the session's active thread. Claude Code makes MCP servers available to hooks only once the session has started, so the hooks that run before or after it are commands; they find the project from `THREADMIND_ROOT`, then `CLAUDE_PROJECT_DIR`, then the session's directory.
 

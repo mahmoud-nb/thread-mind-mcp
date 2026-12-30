@@ -11,7 +11,8 @@ Quand vous appelez `context_get` (ou `tm:context`), changez de thread, lisez la 
 3. **Inverse** la chaîne (racine → ... → actif)
 4. **Garde** tout le résumé du thread actif, et seulement les sections durables de ses ancêtres
 5. **Signale** les résumés que des changements de code ont pu rendre obsolètes
-6. **Estime** le nombre de tokens (~1 token pour 3,5 caractères)
+6. **Nomme** les autres threads, une ligne chacun
+7. **Estime** le nombre de tokens (~1 token pour 3,5 caractères)
 
 ### Exemple
 
@@ -65,10 +66,24 @@ _⚠ 2 commits changed src/auth/ui since this summary was written: check it is s
 _ThreadMind context: ~160 tokens | depth: 3 threads_
 ```
 
+### Les autres threads
+
+Le contexte se termine par les threads situés hors de cette chaîne : l'IA sait ainsi ce qui existe sans le charger, et ne retente pas ce qui a été abandonné :
+
+```
+## Other threads
+
+- auth-api [branch: feature/auth-api]
+- auth-with-passport [abandoned]: breaks on Node 24
+- dashboard
+```
+
+Les enfants et les frères du thread actif viennent en premier, jusqu'à 12 threads. Les threads fusionnés n'y sont pas, puisque leurs conclusions sont dans leur parent. Avec un budget de tokens, cette liste est retirée en premier.
+
 ### Ce qui est exclu
 
-- **Les threads frères** (`auth-api` n'est pas inclus)
-- **Les autres branches** (`dashboard` n'est pas inclus)
+- **Les résumés des threads frères** (`auth-api` est seulement nommé)
+- **Les résumés des autres branches** (`dashboard` est seulement nommé)
 - **Les résumés vides** (les threads sans contenu sont ignorés)
 - **Les sections propres aux ancêtres** : State, Open questions et Next steps décrivent où en est *ce* thread, pas ce dont ses descendants ont besoin
 

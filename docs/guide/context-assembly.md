@@ -11,7 +11,8 @@ When you call `context_get` (or `tm:context`), switch threads, read the `threadm
 3. **Reverses** the chain (root → ... → active)
 4. **Keeps** the whole summary of the active thread, and only the durable sections of its ancestors
 5. **Flags** summaries that code changes may have made outdated
-6. **Estimates** the token count (~1 token per 3.5 characters)
+6. **Names** the other threads, one line each
+7. **Estimates** the token count (~1 token per 3.5 characters)
 
 ### Example
 
@@ -65,10 +66,24 @@ _⚠ 2 commits changed src/auth/ui since this summary was written: check it is s
 _ThreadMind context: ~160 tokens | depth: 3 threads_
 ```
 
+### The Other Threads
+
+The context ends with the threads outside of this chain, so that the AI knows what else exists without loading it, and doesn't try again what was given up:
+
+```
+## Other threads
+
+- auth-api [branch: feature/auth-api]
+- auth-with-passport [abandoned]: breaks on Node 24
+- dashboard
+```
+
+The children and siblings of the active thread come first, up to 12 threads. Merged threads are left out, as their conclusions are in their parent. With a token budget, this list is the first thing to go.
+
 ### What's Excluded
 
-- **Sibling threads** (`auth-api` is not included)
-- **Other branches** (`dashboard` is not included)
+- **The summaries of sibling threads** (`auth-api` is only named)
+- **The summaries of other branches** (`dashboard` is only named)
 - **Empty summaries** (threads with no content are skipped)
 - **Thread-only sections of ancestors**: State, Open questions and Next steps describe where *that* thread stands, not what its descendants need
 

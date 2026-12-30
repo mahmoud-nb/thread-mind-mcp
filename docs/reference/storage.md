@@ -9,6 +9,7 @@ ThreadMind uses file-based storage in a `.threadmind/` directory. All files are 
   .gitignore              # Excludes config.json from version control
   .lock                   # Transient lock, present only while a write is in progress
   config.json             # Local user state (gitignored)
+  organizer-journal.tmp   # Last background changes, for tm:undo (gitignored)
   projects/
     {project-id}.json     # Project configuration
   threads/
@@ -55,7 +56,7 @@ Per-user local state. **Gitignored** — each team member has their own.
 | `author` | `string` | Author ID (`{git_name}-{4 hex chars derived from git user.email}`), created on first write |
 | `version` | `number` | Schema version for migrations |
 | `branchThreads` | `object` | Last thread used on each git branch, per project |
-| `sessions` | `array` | The last 50 sessions measured by the [Claude Code plugin](/guide/claude-code-plugin) |
+| `sessions` | `array` | The last 50 sessions measured by the [Claude Code plugin](/guide/claude-code-plugin), with how far the background organizer read each one and what it used |
 
 Each session keeps its own active thread in memory; this file only holds where the next session starts.
 

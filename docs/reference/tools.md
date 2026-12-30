@@ -228,7 +228,7 @@ Update the summary of a thread, or one of its sections.
 | `replaceSection` | `boolean` | No | Replace the section instead of adding to it (for `state` and `next-steps`) |
 | `paths` | `string[]` | No | Files or directories the thread is about; an empty list clears them. When omitted, the files Claude edited on the thread since the last save are added, if the [Claude Code plugin](/guide/claude-code-plugin#edited-files-recorded-with-the-summary) reported them |
 
-**Returns:** Confirmation with thread ID, and the files recorded with the summary when the plugin reported them.
+**Returns:** Confirmation with thread ID, and the files recorded with the summary when the plugin reported them. Beyond about 1,150 tokens, asks to condense the summary, as every session reads it.
 
 **Constraints:**
 - In team mode, can only update threads you authored
@@ -407,7 +407,7 @@ Without the plugin, the measured section explains how to get measurements. Conve
 
 The endpoint of the [Claude Code plugin](/guide/claude-code-plugin#hooks-and-files)'s hooks. It only exists when the server runs with `THREADMIND_HOOKS=1`, as the plugin starts it; the AI is told never to call it.
 
-**Parameters:** `event` (`session-start`, `stop`, `pre-compact`, `user-prompt`, `file-edited` or `branch-check`), plus the fields of the Claude Code hook input that event needs: `session_id`, `transcript_path`, `source`, `trigger`, `stop_hook_active`, `prompt`, `file_path`.
+**Parameters:** `event` (`session-start`, `stop`, `pre-compact`, `user-prompt`, `file-edited`, `branch-check`, or `organize-prepare`, `organize-apply` and `organize-failed` for the background organizer), plus the fields of the Claude Code hook input that event needs: `session_id`, `transcript_path`, `source`, `trigger`, `stop_hook_active`, `prompt`, `file_path`. The organizer's events use `pass`, `reply`, `input_tokens` and `output_tokens`.
 
 **Returns:** A Claude Code hook output in JSON, or no content when the hook has nothing to do.
 

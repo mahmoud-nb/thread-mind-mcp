@@ -57,8 +57,9 @@ The plugin installs the server and adds hooks that:
 - **record the files Claude edits** with the next summary, so it gets flagged when they change
 - **answer `tm:tree` and `tm:stats` instantly**, without using tokens
 - **measure how large conversations grow**, read from their transcripts, for `stats_show`
+- **organize the threads in the background**, if you turn it on: a small model saves the summaries, opens a thread for a new topic and follows the conversation, and `tm:undo` takes it back
 
-It also brings **commands** (`/thread-mind:context`, `/thread-mind:tree`, `/thread-mind:create`, `/thread-mind:switch`, `/thread-mind:summary`, `/thread-mind:merge`, `/thread-mind:stats`) and **options** in `/config`. A **status line** (`thread-mind-mcp status-line`) keeps the active thread and its unsaved work in view. See the [plugin guide](https://mahmoud-nb.github.io/thread-mind-mcp/guide/claude-code-plugin).
+It also brings **commands** (`/thread-mind:context`, `/thread-mind:tree`, `/thread-mind:create`, `/thread-mind:switch`, `/thread-mind:summary`, `/thread-mind:merge`, `/thread-mind:stats`, `/thread-mind:undo`) and **options** in `/config`. A **status line** (`thread-mind-mcp status-line`) keeps the active thread and its unsaved work in view. See the [plugin guide](https://mahmoud-nb.github.io/thread-mind-mcp/guide/claude-code-plugin).
 
 If you configured ThreadMind manually before, remove that configuration so Claude Code doesn't run two servers.
 
@@ -609,6 +610,11 @@ src/
     settings.ts         # Hook options, from the server's environment
     session-cache.ts    # State shared between the hooks and the status line
     status-line.ts      # Claude Code status line
+  organizer/
+    index.ts            # Background organizer: passes, new threads, undo
+    distill.ts          # What people said and did, from a transcript
+    prompt.ts           # What the model is asked
+    reply.ts            # Checks on the model's answer, applied to summaries
   tools/
     index.ts            # 14 MCP tools with Zod schemas and annotations
     hook.ts             # threadmind_hook, called by the plugin's hooks

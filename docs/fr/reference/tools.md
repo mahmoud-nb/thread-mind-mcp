@@ -228,7 +228,7 @@ Met à jour le résumé d'un thread, ou l'une de ses sections.
 | `replaceSection` | `boolean` | Non | Remplacer la section au lieu de la compléter (pour `state` et `next-steps`) |
 | `paths` | `string[]` | Non | Fichiers ou dossiers dont parle le thread ; une liste vide les efface. S'il est omis, les fichiers modifiés par Claude sur le thread depuis le dernier enregistrement sont ajoutés, si le [plugin Claude Code](/fr/guide/claude-code-plugin#les-fichiers-modifies-enregistres-avec-le-resume) les a signalés |
 
-**Retourne :** Confirmation avec l'ID du thread, et les fichiers enregistrés avec le résumé quand le plugin les a signalés.
+**Retourne :** Confirmation avec l'ID du thread, et les fichiers enregistrés avec le résumé quand le plugin les a signalés. Au-delà d'environ 1 150 tokens, demande de condenser le résumé, puisque chaque session le lit.
 
 **Contraintes :**
 - En mode équipe, seulement vos propres threads
@@ -407,7 +407,7 @@ Sans le plugin, la partie mesurée explique comment obtenir des mesures. Les tai
 
 Le point d'entrée des hooks du [plugin Claude Code](/fr/guide/claude-code-plugin#hooks-et-fichiers). Il n'existe que lorsque le serveur tourne avec `THREADMIND_HOOKS=1`, comme le lance le plugin ; l'IA a pour consigne de ne jamais l'appeler.
 
-**Paramètres :** `event` (`session-start`, `stop`, `pre-compact`, `user-prompt`, `file-edited` ou `branch-check`), plus les champs de l'entrée du hook Claude Code utiles à cet événement : `session_id`, `transcript_path`, `source`, `trigger`, `stop_hook_active`, `prompt`, `file_path`.
+**Paramètres :** `event` (`session-start`, `stop`, `pre-compact`, `user-prompt`, `file-edited`, `branch-check`, ou `organize-prepare`, `organize-apply` et `organize-failed` pour l'organisateur en arrière-plan), plus les champs de l'entrée du hook Claude Code utiles à cet événement : `session_id`, `transcript_path`, `source`, `trigger`, `stop_hook_active`, `prompt`, `file_path`. Les événements de l'organisateur utilisent `pass`, `reply`, `input_tokens` et `output_tokens`.
 
 **Retourne :** Une sortie de hook Claude Code en JSON, ou aucun contenu quand le hook n'a rien à faire.
 

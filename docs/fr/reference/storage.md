@@ -9,6 +9,7 @@ ThreadMind utilise un stockage basé sur des fichiers dans un dossier `.threadmi
   .gitignore              # Exclut config.json du contrôle de version
   .lock                   # Verrou transitoire, présent seulement pendant une écriture
   config.json             # État local utilisateur (gitignoré)
+  organizer-journal.tmp   # Derniers changements en arrière-plan, pour tm:undo (gitignoré)
   projects/
     {project-id}.json     # Configuration du projet
   threads/
