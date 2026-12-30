@@ -98,7 +98,7 @@ npm run release:minor
 npm run release:major
 ```
 
-These commands:
+These commands first check that you are signed in to npm, and stop there if you aren't (`npm login`). Then they:
 1. Bump the version in `package.json`, update `CHANGELOG.md` from the commits, commit and tag
 2. Run the tests and build the project
 3. Publish to npm
