@@ -353,6 +353,23 @@ describe("background organizer", () => {
     expect(await guard.handle(prompt())).toBeNull();
   });
 
+  it("keeps counting unsaved work until an answer is usable", async () => {
+    const cache = new SessionCache(join(root, "cache"));
+    const stop: HookCall = { event: "stop", session_id: "s1", transcript_path: transcript };
+    const size = (tokens: number) => appendFile(transcript, entry("assistant", [], { message: { usage: { input_tokens: tokens } } }));
+    await size(50_000);
+    await guard.handle(stop);
+    await organize("not JSON");
+    await size(52_000);
+    await guard.handle(stop);
+    expect((await cache.readWatch("s1"))?.unsaved).toBe(32_000);
+
+    await organize({ operations: [], current: "main" });
+    await size(53_000);
+    await guard.handle(stop);
+    expect((await cache.readWatch("s1"))?.unsaved).toBe(1_000);
+  });
+
   it("answers one pass at a time, and only the current one", async () => {
     const request = await guard.handle({ event: "organize-prepare" });
     expect(await guard.handle({ event: "organize-prepare" })).toBeNull();

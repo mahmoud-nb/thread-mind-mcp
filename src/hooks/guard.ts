@@ -441,14 +441,16 @@ export class HookGuard {
   }
 
   private async organizeApply(call: HookCall): Promise<HookOutput | null> {
-    const { report, more } = await this.organizer.apply(
+    const { applied, report, more } = await this.organizer.apply(
       call.pass ?? "",
       call.reply ?? "",
       { input: call.input_tokens ?? 0, output: call.output_tokens ?? 0 }
     );
     // Read and judged, whether or not something was worth saving
     const watch = this.session && this.watches.get(this.session.id);
-    for (const work of watch?.threads.values() ?? []) work.unsaved = 0;
+    if (applied) {
+      for (const work of watch?.threads.values() ?? []) work.unsaved = 0;
+    }
     return { report, more };
   }
 

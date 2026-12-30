@@ -47,6 +47,8 @@ export interface OrganizeRequest {
 }
 
 export interface OrganizeResult {
+  /** Whether the answer could be used, even to change nothing */
+  applied: boolean;
   /** What changed, for the user. Null when nothing did */
   report: string | null;
   /** Whether a part of the conversation is left for another pass */
@@ -242,11 +244,12 @@ export class Organizer {
     usage: TokenUsage
   ): Promise<OrganizeResult> {
     const pass = this.pass;
-    if (pass?.id !== passId) return { report: null, more: false };
+    const unusable = { applied: false, report: null, more: false };
+    if (pass?.id !== passId) return unusable;
     const reply = parseReply(text);
     if (!reply) {
       this.failed(passId, true);
-      return { report: null, more: false };
+      return unusable;
     }
 
     try {
@@ -271,7 +274,7 @@ export class Organizer {
       });
       this.failures = 0;
       this.trouble = null;
-      return { report: outcome, more: pass.more };
+      return { applied: true, report: outcome, more: pass.more };
     } finally {
       this.pass = null;
     }
