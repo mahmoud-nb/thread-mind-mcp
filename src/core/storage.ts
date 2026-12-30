@@ -18,6 +18,7 @@ import { ID_PATTERN, assertValidId } from "./ids.js";
 import { acquireFileLock } from "./lock.js";
 import type {
   AppState,
+  JournalEntry,
   ProjectConfig,
   ThreadNode,
   TreeNode,
@@ -34,6 +35,8 @@ const DEFAULT_STATE: AppState = {
 
 /** Copy of a config.json that could not be parsed. */
 const DAMAGED_CONFIG = "config.damaged.tmp";
+/** Local to each user: *.tmp files are ignored by git. */
+const JOURNAL = "organizer-journal.tmp";
 
 export class StorageServiceImpl implements StorageService {
   private readonly dataDir: () => Promise<string>;
@@ -137,6 +140,23 @@ export class StorageServiceImpl implements StorageService {
       await this.resolve("config.json"),
       JSON.stringify(state, null, 2)
     );
+  }
+
+  // --- Journal of the background organizer ---
+
+  async readJournal(): Promise<JournalEntry[]> {
+    try {
+      const entries: unknown = JSON.parse(
+        await readFile(await this.resolve(JOURNAL), "utf-8")
+      );
+      return Array.isArray(entries) ? (entries as JournalEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async writeJournal(entries: JournalEntry[]): Promise<void> {
+    await this.atomicWrite(await this.resolve(JOURNAL), JSON.stringify(entries));
   }
 
   // --- ProjectConfig ---

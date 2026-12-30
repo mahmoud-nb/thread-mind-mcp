@@ -1,5 +1,8 @@
 {
   "description": "Load the active ThreadMind thread when a session starts, keep its summary saved as the conversation grows, follow git branch changes and measure how large conversations grow",
+  "modules": [
+    "./organizer.ts"
+  ],
   "hooks": {
     "SessionStart": [
       {

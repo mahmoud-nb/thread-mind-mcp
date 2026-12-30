@@ -39,7 +39,14 @@ describe("Claude Code plugin", () => {
       .map((value) => /^\$\{user_config\.(\w+)\}$/.exec(value)?.[1])
       .filter(Boolean);
 
-    expect(referenced.sort()).toEqual(Object.keys(manifest.userConfig).sort());
+    // The background module reads its own options
+    const module = readFileSync(join(repo, "plugin/hooks/organizer.ts"), "utf-8");
+    const read = [...module.matchAll(/options\.(\w+)/g)].map((match) => match[1]);
+    expect([...new Set([...referenced, ...read])].sort()).toEqual(
+      Object.keys(manifest.userConfig).sort()
+    );
+    // It spends tokens: the user has to ask for it
+    expect(manifest.userConfig.auto_organize.default).toBe(false);
   });
 
   it("loads the context at session start and measures sessions", () => {
@@ -85,6 +92,90 @@ describe("Claude Code plugin", () => {
       "Stop",
       "UserPromptSubmit",
     ]);
+  });
+
+  describe("background module", () => {
+    type Hook = ($: unknown, e: object, next: (e: object) => Promise<object>) => Promise<object>;
+    const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1_000 };
+
+    /** The module's hooks, with a fake engine that notes the calls. */
+    async function load(options: object, server: (args: Record<string, unknown>) => object | null, answered = true) {
+      const path = join(repo, "plugin", json("plugin/hooks/hooks.json").modules[0].replace("./", "hooks/"));
+      const { register } = await import(/* @vite-ignore */ path);
+      const hooks = new Map<string, Hook>();
+      register((event: string, hook: Hook) => hooks.set(event, hook), options);
+
+      const calls: unknown[] = [];
+      const timers: (() => Promise<void>)[] = [];
+      const $ = {
+        clock: { after: (_: number, run: () => Promise<void>) => timers.push(run) },
+        ui: { toast: (text: string) => calls.push(text) },
+        model: {
+          complete: async (request: { model: string }) => {
+            calls.push(request.model);
+            return answered ? { isAnswered: true, text: "{}", usage } : { isAnswered: false, reason: "api-error" };
+          },
+        },
+        mcp: {
+          call: async (name: string, tool: string, args: Record<string, unknown>) => {
+            expect([name, tool]).toEqual(["plugin:thread-mind:thread-mind", "threadmind_hook"]);
+            expect(HOOK_EVENTS).toContain(args.event);
+            calls.push(args);
+            const answer = server(args);
+            return { isError: false, content: answer ? [{ type: "text", text: JSON.stringify(answer) }] : [] };
+          },
+        },
+      };
+      const fire = async (event: string, e: object) => {
+        const result = await hooks.get(event)!($, e, async (input) => input);
+        expect(result).toBe(e);
+        const before = calls.length;
+        for (const run of timers.splice(0)) await run();
+        return calls.slice(before);
+      };
+      return { hooks, fire };
+    }
+
+    it("does nothing unless the option is on", async () => {
+      expect((await load({}, () => null)).hooks.size).toBe(0);
+      expect((await load({ auto_organize: false }, () => null)).hooks.size).toBe(0);
+    });
+
+    it("carries requests to the model, and answers to the server", async () => {
+      const { fire } = await load({ auto_organize: true }, ({ event }) =>
+        event === "organize-prepare"
+          ? { pass: "p1", system: "s", prompt: "p", schema: {} }
+          : { report: 'saved to "main"', more: false }
+      );
+      expect(await fire("turn.complete", { isAborted: false })).toEqual([
+        { event: "organize-prepare" },
+        "haiku",
+        { event: "organize-apply", pass: "p1", reply: "{}", input_tokens: 1_100, output_tokens: 20 },
+        'ThreadMind: saved to "main"',
+      ]);
+      // Subagents and interrupted answers aren't the conversation
+      expect(await fire("turn.complete", { isAborted: false, agentId: "a" })).toEqual([]);
+      expect(await fire("turn.complete", { isAborted: true })).toEqual([]);
+      expect(await fire("session.end", { reason: "other", sessionId: "s1" })).toEqual([]);
+      expect((await fire("session.end", { reason: "clear", sessionId: "s1" }))[0]).toEqual({
+        event: "organize-prepare",
+        source: "clear",
+        session_id: "s1",
+      });
+    });
+
+    it("reports a failure, and doesn't loop forever", async () => {
+      const failing = await load({ auto_organize: true, organizer_model: "sonnet" }, () => ({ pass: "p1" }), false);
+      expect(await failing.fire("turn.complete", {})).toEqual([
+        { event: "organize-prepare" },
+        "sonnet",
+        { event: "organize-failed", pass: "p1", reason: "api-error" },
+      ]);
+      const endless = await load({ auto_organize: true }, () => ({ pass: "p", more: true }));
+      expect((await endless.fire("session.start", {})).filter((call) => call === "haiku")).toHaveLength(4);
+      const idle = await load({ auto_organize: true }, () => null);
+      expect(await idle.fire("session.start", {})).toEqual([{ event: "organize-prepare", source: "startup" }]);
+    });
   });
 
   it("describes every command", () => {

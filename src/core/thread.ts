@@ -402,6 +402,14 @@ export function summarySavedAt({ metadata, content }: ThreadNode): string {
   return content.trim() ? metadata.updatedAt : metadata.createdAt;
 }
 
+/** Paths kept on a thread to flag its summary when they change. */
+const MAX_PATHS = 30;
+
+/** Add the files edited lately to the paths a thread already covers. */
+export function mergePaths(known: string[] = [], added: string[] = []): string[] {
+  return [...new Set([...known, ...added])].slice(-MAX_PATHS);
+}
+
 /** Before a change that isn't a save: keep the date of the last one. */
 function keepSavedAt(node: ThreadNode): void {
   if (node.content.trim()) node.metadata.savedAt = summarySavedAt(node);

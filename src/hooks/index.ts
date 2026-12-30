@@ -96,6 +96,7 @@ async function sessionEnd(services: Services, input: HookInput): Promise<void> {
   await services.stats.recordSessionEnd({
     sessionId: input.session_id,
     reason: input.reason ?? "other",
+    transcriptPath: input.transcript_path,
     finalContextTokens: input.transcript_path
       ? await conversationSize(input.transcript_path)
       : null,

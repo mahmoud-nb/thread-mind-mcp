@@ -26,6 +26,11 @@ export function registerHookTool(server: McpServer, guard: HookGuard): void {
         stop_hook_active: z.union([z.boolean(), z.string()]).optional(),
         prompt: text(),
         file_path: text(),
+        pass: text(),
+        reply: text(),
+        reason: text(),
+        input_tokens: z.number().optional(),
+        output_tokens: z.number().optional(),
       },
       annotations: {
         readOnlyHint: false,

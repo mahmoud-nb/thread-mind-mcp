@@ -544,6 +544,18 @@ describe("workspace resolution", () => {
   });
 });
 
+describe("long summaries", () => {
+  it("are pointed out when they are saved, as every session reads them", async () => {
+    await call("project_create", { title: "Shop" });
+    expect((await call("summary_update", { content: "Short." })).text).not.toContain("Condense");
+    const { text } = await call("summary_update", {
+      section: "decisions",
+      content: Array.from({ length: 60 }, (_, i) => `- Decision ${i}: ${"why ".repeat(16)}`).join("\n"),
+    });
+    expect(text).toMatch(/This summary now takes ~1,\d{3} tokens of every session\. Condense it/);
+  });
+});
+
 describe("damaged files", () => {
   it("names the project files that can't be read instead of offering to start over", async () => {
     await call("project_create", { title: "Shop" });
@@ -641,6 +653,39 @@ describe("Claude Code plugin hooks", () => {
       expect(done.text).toContain('are not in the summary of thread "auth" yet.');
       const saved = await call("summary_update", { threadId: "auth", content: "Done." }, plugin);
       expect(saved.isError).toBe(false);
+    } finally {
+      await plugin.close();
+    }
+  });
+
+  it("carries a background pass through the hook tool", async () => {
+    const plugin = await pluginClient();
+    const transcript = join(root, "session.jsonl");
+    try {
+      await call("project_create", { title: "Shop" }, plugin);
+      const line = (type: string, text: string) =>
+        JSON.stringify({ type, timestamp: new Date().toISOString(), message: { content: [{ type: "text", text }] } }) + "\n";
+      await writeFile(transcript, line("user", "Payments?") + line("assistant", "Stripe. ".repeat(300)).repeat(3));
+      await call("threadmind_hook", { event: "user-prompt", session_id: "s1", transcript_path: transcript, prompt: "hi" }, plugin);
+
+      const request = JSON.parse((await call("threadmind_hook", { event: "organize-prepare" }, plugin)).text);
+      expect(request.schema.required).toEqual(["operations", "current"]);
+      const applied = await call("threadmind_hook", {
+        event: "organize-apply",
+        pass: request.pass,
+        reply: JSON.stringify({ operations: [{ thread: "new", title: "Payment", decisions: ["Stripe"] }], current: "new" }),
+        input_tokens: 2_000,
+        output_tokens: 100,
+      }, plugin);
+      expect(JSON.parse(applied.text)).toEqual({ report: 'new thread "payment" under "main"', more: false });
+
+      const tree = JSON.parse((await call("threadmind_hook", { event: "user-prompt", prompt: "/thread-mind:tree" }, plugin)).text);
+      expect(tree.reason).toBe("main\n└── payment ← active");
+      expect((await call("stats_show", {}, plugin)).text).toContain(
+        "Background organizer: 1 pass, 2,000 tokens read and 100 written (1 session)"
+      );
+      const undone = JSON.parse((await call("threadmind_hook", { event: "user-prompt", prompt: "tm:undo" }, plugin)).text);
+      expect(undone.reason).toContain('"payment" removed');
     } finally {
       await plugin.close();
     }

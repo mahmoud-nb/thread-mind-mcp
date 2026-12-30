@@ -125,6 +125,24 @@ function itemKey(item: string): string {
     .toLowerCase();
 }
 
+/** Remove items from the known sections of a summary, whatever their bullet. */
+export function removeItems(content: string, items: string[]): string {
+  const unwanted = new Set(items.map((item) => itemKey(item.trim())));
+  unwanted.delete("");
+  if (unwanted.size === 0) return content;
+
+  let removed = false;
+  const blocks = parseBlocks(content).flatMap((block) => {
+    if (block.section === null) return [block];
+    const all = splitItems(block.body);
+    const kept = all.filter((item) => !unwanted.has(itemKey(item)));
+    if (kept.length === all.length) return [block];
+    removed = true;
+    return kept.length > 0 ? [{ ...block, body: kept.join("\n") }] : [];
+  });
+  return removed ? renderBlocks(blocks) : content;
+}
+
 /** The part of an addition that a section doesn't already hold. */
 function newItems(body: string, addition: string): string {
   // Blank lines and bullets mean something else inside a code block

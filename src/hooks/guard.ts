@@ -1,6 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { estimateTokens } from "../core/context.js";
 import { statsReport } from "../core/stats.js";
+import { Organizer } from "../organizer/index.js";
 import { summarySavedAt } from "../core/thread.js";
 import { DATA_DIR_NAME } from "../core/workspace.js";
 import { foreignOwner, sessionContext } from "./session-context.js";
@@ -17,6 +18,9 @@ export const HOOK_EVENTS = [
   "user-prompt",
   "file-edited",
   "branch-check",
+  "organize-prepare",
+  "organize-apply",
+  "organize-failed",
 ] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
 
@@ -35,6 +39,13 @@ export interface HookCall {
   prompt?: string;
   /** PostToolUse on Edit or Write: the edited file */
   file_path?: string;
+  /** Organizer: the pass being answered, the model's answer and its cost */
+  pass?: string;
+  reply?: string;
+  /** Why the model gave no answer: api-error, empty-reply or aborted */
+  reason?: string;
+  input_tokens?: number;
+  output_tokens?: number;
 }
 
 /** A hook's output, in Claude Code's JSON hook output format. */
@@ -49,7 +60,12 @@ const LARGE_WINDOW = 1_000_000;
 const MAX_TOUCHED = 30;
 
 /** Shortcuts answered without involving Claude. */
-const INSTANT_COMMAND = /^(?:tm:|\/thread-mind:)(tree|stats)$/i;
+const INSTANT_COMMAND = /^(?:tm:|\/thread-mind:)(tree|stats|undo)$/i;
+/** Said once per conversation, so that Claude doesn't do the same work. */
+const ORGANIZING_NOTE =
+  "ThreadMind saves this conversation to its threads in the background: call summary_update or thread_create only when the user asks.";
+/** Longest account of what was saved from the previous conversation. */
+const MAX_NEWS_CHARS = 3_000;
 
 /** Work a session did on a thread and its summary doesn't hold yet. */
 interface ThreadWork {
@@ -106,12 +122,27 @@ export class HookGuard {
   /** The thread Claude was last told about */
   private announcedThread: string | null = null;
   private readonly touched = new Map<string, string[]>();
+  /** Saves the threads in the background, when the plugin's option is on */
+  private readonly organizer: Organizer;
+  /** The session that was told about it */
+  private toldSession: string | null = null;
 
   constructor(
     private readonly services: Services,
     private readonly settings: HookSettings,
     private readonly cache = new SessionCache()
-  ) {}
+  ) {
+    this.organizer = new Organizer(services, {
+      paths: (projectId, threadId) => this.touchedPaths(projectId, threadId),
+      forget: (projectId, threadId) =>
+        this.forgetTouchedPaths(projectId, threadId),
+    });
+  }
+
+  /** Whether threads are saved in the background: nobody needs reminders then. */
+  get organizing(): boolean {
+    return this.organizer.working;
+  }
 
   async handle(call: HookCall): Promise<HookOutput | null> {
     const id = present(call.session_id);
@@ -131,6 +162,13 @@ export class HookGuard {
         return this.fileEdited(call);
       case "branch-check":
         return this.branchCheck();
+      case "organize-prepare":
+        return this.organizePrepare(call);
+      case "organize-apply":
+        return this.organizeApply(call);
+      case "organize-failed":
+        this.organizer.failed(call.pass ?? "", call.reason === "empty-reply");
+        return null;
     }
   }
 
@@ -158,7 +196,8 @@ export class HookGuard {
     child?: ThreadNode
   ): Promise<string | null> {
     try {
-      if (!this.session || this.settings.reminders === "off") return null;
+      if (!this.session || this.organizing) return null;
+      if (this.settings.reminders === "off") return null;
       const left = await this.openThread(projectId, threadId);
       if (!left) return null;
       const observed = await this.observe(left);
@@ -200,9 +239,13 @@ export class HookGuard {
 
     if (source === "compact") {
       const watch = sessionId ? this.watches.get(sessionId) : undefined;
-      const lost = watch?.compactPending ? await this.unsavedWork(watch) : [];
+      const lost =
+        watch?.compactPending && !this.organizing
+          ? await this.unsavedWork(watch)
+          : [];
       if (watch) watch.compactPending = false;
-      notes.push(
+      // The organizer reads the transcript, which a compaction leaves whole
+      if (!this.organizing) notes.push(
         lost.length > 0
           ? `The conversation was just compacted before ${listWork(lost)}. Before anything else, record the decisions, constraints, state and next steps from the conversation summary: ${howToSave(lost, active.threadId)}. Then carry on.`
           : "The conversation was just compacted: if the compaction summary mentions decisions or progress missing from the ThreadMind summaries below, record them with summary_update."
@@ -212,7 +255,7 @@ export class HookGuard {
       if (previous && previous.sessionId !== sessionId) {
         this.lastWatch = null;
         const lost =
-          this.settings.reminders === "off"
+          this.settings.reminders === "off" || this.organizing
             ? []
             : await this.unsavedWork(previous);
         if (lost.length > 0) {
@@ -221,6 +264,10 @@ export class HookGuard {
       }
     }
 
+    if (this.organizing) {
+      this.toldSession = sessionId ?? null;
+      notes.push(ORGANIZING_NOTE);
+    }
     this.announcedThread = key;
     const additionalContext = await sessionContext(this.services, active, notes);
     if (sessionId) {
@@ -254,7 +301,7 @@ export class HookGuard {
 
     // Never chain reminders: Claude already answered one
     if (isTrue(call.stop_hook_active)) return null;
-    if (this.settings.reminders === "off") return null;
+    if (this.settings.reminders === "off" || this.organizing) return null;
 
     const window = await this.contextWindow(watch.sessionId, watch.lastSize);
     const nearlyFull =
@@ -344,9 +391,10 @@ export class HookGuard {
 
   private async userPrompt(call: HookCall): Promise<HookOutput | null> {
     const prompt = present(call.prompt)?.trim();
-    const command = prompt ? INSTANT_COMMAND.exec(prompt) : null;
-    if (command && this.settings.instantCommands) {
-      const text = await this.instantCommand(command[1].toLowerCase());
+    const command = prompt && INSTANT_COMMAND.exec(prompt)?.[1].toLowerCase();
+    // Only the server can undo: Claude has no tool for it
+    if (command && (this.settings.instantCommands || command === "undo")) {
+      const text = await this.instantCommand(command);
       if (text) {
         return {
           decision: "block",
@@ -360,15 +408,81 @@ export class HookGuard {
     }
 
     // The user may have switched branches in their own terminal
-    const change = await this.threadChange();
-    return change
+    const news = [await this.threadChange(), await this.organizerNews()].filter(
+      (text): text is string => text !== null
+    );
+    return news.length > 0
       ? {
           hookSpecificOutput: {
             hookEventName: "UserPromptSubmit",
-            additionalContext: change,
+            additionalContext: news.join("\n\n"),
           },
         }
       : null;
+  }
+
+  /** Hand the next part of a conversation to the plugin's background model. */
+  private async organizePrepare(call: HookCall): Promise<HookOutput | null> {
+    const source = present(call.source);
+    const cleared = source === "clear";
+    // After /clear, only the conversation it ended: the next one may have started
+    const current =
+      source !== "startup" &&
+      this.session &&
+      (!cleared || present(call.session_id) === this.session.id)
+        ? await this.organizer.prepare({ ...this.session, ended: cleared })
+        : null;
+    if (current) return { ...current };
+
+    // Nothing to do here: catch up with what earlier conversations left
+    const left = await this.organizer.leftover();
+    const request = left && (await this.organizer.prepare(left));
+    return request && { ...request };
+  }
+
+  private async organizeApply(call: HookCall): Promise<HookOutput | null> {
+    const { report, more } = await this.organizer.apply(
+      call.pass ?? "",
+      call.reply ?? "",
+      { input: call.input_tokens ?? 0, output: call.output_tokens ?? 0 }
+    );
+    // Read and judged, whether or not something was worth saving
+    const watch = this.session && this.watches.get(this.session.id);
+    for (const work of watch?.threads.values() ?? []) work.unsaved = 0;
+    return { report, more };
+  }
+
+  /** What Claude must know of the background changes. */
+  private async organizerNews(): Promise<string | null> {
+    const active = await this.services.session.active();
+    if (!active) return null;
+    const news = this.organizer.takeAnnouncement();
+    const parts: string[] = [];
+
+    if (news?.movedTo) {
+      const { threadId, created, previous } = news.movedTo;
+      const note = previous
+        ? `The previous conversation ended on another topic: ThreadMind's active thread is now "${threadId}".`
+        : `ThreadMind moved this conversation to thread "${threadId}", as its topic changed.`;
+      if (active.threadId === threadId) {
+        parts.push(
+          created && !previous
+            ? `${note} It was just created for it: nothing to load.`
+            : await sessionContext(this.services, active, [note])
+        );
+      }
+    }
+    if (news && news.saved.length > 0) {
+      const text = news.saved.join("\n");
+      parts.push(
+        `ThreadMind saved the end of the previous conversation after this session's context was loaded:\n${text.slice(0, MAX_NEWS_CHARS)}`
+      );
+    }
+    if (this.organizing && this.session && this.toldSession !== this.session.id) {
+      this.toldSession = this.session.id;
+      parts.push(ORGANIZING_NOTE);
+    }
+    return parts.join("\n\n") || null;
   }
 
   /** Remember the files Claude edits, to record them with the next summary. */
@@ -410,9 +524,14 @@ export class HookGuard {
     const active = await this.services.session.active();
     // Without a project, let Claude explain how to start
     if (!active) return null;
-    return command === "tree"
-      ? this.services.thread.list(active.projectId, active.threadId)
-      : statsReport(this.services, active);
+    switch (command) {
+      case "tree":
+        return this.services.thread.list(active.projectId, active.threadId);
+      case "undo":
+        return this.organizer.undo();
+      default:
+        return statsReport(this.services, active);
+    }
   }
 
   /**

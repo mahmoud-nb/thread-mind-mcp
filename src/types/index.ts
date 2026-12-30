@@ -49,6 +49,28 @@ export interface SessionMeasurement {
   endReason?: string;
   /** Size of the conversation when the session ended, read from its transcript */
   finalContextTokens?: number;
+  transcriptPath?: string;
+  /** Position up to which the background organizer read the transcript */
+  organizedBytes?: number;
+  /** What the background organizer used for this session */
+  organizerPasses?: number;
+  organizerInputTokens?: number;
+  organizerOutputTokens?: number;
+}
+
+/** What one background pass changed, to be able to undo it */
+export interface JournalEntry {
+  at: string;
+  projectId: string;
+  /** The active thread before the pass */
+  activeThreadId: string;
+  changes: {
+    threadId: string;
+    /** The thread before the pass, or null when the pass created it */
+    before: ThreadNode | null;
+    /** updatedAt after the pass, to detect later changes */
+    updatedAt: string;
+  }[];
 }
 
 export interface AppState {
@@ -110,6 +132,9 @@ export interface StorageService {
   listProjects(): Promise<ProjectConfig[]>;
   /** IDs of the project files that can't be read, e.g. left in a merge conflict */
   damagedProjects(): Promise<string[]>;
+  /** What the background organizer did last, oldest first */
+  readJournal(): Promise<JournalEntry[]>;
+  writeJournal(entries: JournalEntry[]): Promise<void>;
   /** Path of a thread's file */
   threadPath(projectId: string, threadId: string): Promise<string>;
   readThread(projectId: string, threadId: string): Promise<ThreadNode>;
@@ -214,8 +239,19 @@ export interface StatsService {
   recordSessionEnd(opts: {
     sessionId: string;
     reason: string;
+    transcriptPath?: string;
     finalContextTokens: number | null;
   }): Promise<void>;
+  /** How far the background organizer read a session, and what it used */
+  recordOrganizer(
+    sessionId: string,
+    fields: {
+      organizedBytes: number;
+      transcriptPath?: string;
+      projectId?: string;
+      usage?: { input: number; output: number };
+    }
+  ): Promise<void>;
   sessions(): Promise<SessionMeasurement[]>;
 }
 

@@ -18,6 +18,22 @@
     "git"
   ],
   "userConfig": {
+    "auto_organize": {
+      "type": "boolean",
+      "title": "Organize threads in the background",
+      "description": "After an answer, a small model files what the conversation decided into the thread tree: it saves summaries, opens a thread for a new topic and follows the conversation. tm:undo takes the last changes back. Uses a few thousand tokens of that model each time",
+      "default": false
+    },
+    "organizer_model": {
+      "type": "string",
+      "title": "Model of the background organizer",
+      "description": "haiku is the cheapest; sonnet files more carefully",
+      "options": [
+        "haiku",
+        "sonnet"
+      ],
+      "default": "haiku"
+    },
     "reminders": {
       "type": "string",
       "title": "Summary reminders",

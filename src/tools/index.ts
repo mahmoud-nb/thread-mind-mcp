@@ -10,6 +10,9 @@ import { formatContext } from "../core/context.js";
 import { statsReport } from "../core/stats.js";
 import { SECTIONS } from "../core/summary.js";
 import { headCommit } from "../core/git.js";
+import { mergePaths } from "../core/thread.js";
+import { estimateTokens } from "../core/context.js";
+import { LONG_SUMMARY_CHARS } from "../organizer/prompt.js";
 import type { HookGuard } from "../hooks/guard.js";
 
 const id = () => z.string().regex(ID_PATTERN, ID_PATTERN_MESSAGE);
@@ -23,9 +26,6 @@ const maxTokens = () =>
     .describe(
       "Token budget: the farthest ancestors are left out first to fit it"
     );
-
-/** Paths kept on a thread to flag its summary when they change. */
-const MAX_PATHS = 30;
 
 // All tools work on local files only
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
@@ -335,12 +335,10 @@ export function registerTools(
             active.projectId,
             resolvedThread
           );
-          recorded = [...new Set([...(metadata.paths ?? []), ...touched])].slice(
-            -MAX_PATHS
-          );
+          recorded = mergePaths(metadata.paths, touched);
         }
 
-        await thread.updateSummary({
+        const saved = await thread.updateSummary({
           projectId: active.projectId,
           threadId: resolvedThread,
           content,
@@ -360,7 +358,7 @@ export function registerTools(
 Files recorded with it, to flag it when they change: ${listPaths(recorded)}.`
             : "";
         return textResult(
-          `${what} updated for thread "${resolvedThread}".${linked}`
+          `${what} updated for thread "${resolvedThread}".${linked}${paragraph(tooLong(saved.content))}`
         );
       } catch (error) {
         return errorResult(error);
@@ -632,6 +630,13 @@ Files recorded with it, to flag it when they change: ${listPaths(recorded)}.`
       }
     }
   );
+}
+
+/** A summary is read at every session, and by child threads for its durable part. */
+function tooLong(content: string): string | null {
+  return content.length > LONG_SUMMARY_CHARS
+    ? `This summary now takes ~${estimateTokens(content).toLocaleString("en-US")} tokens of every session. Condense it: call summary_update without section, with similar lines merged and what is outdated or obvious from the code left out.`
+    : null;
 }
 
 /** An optional paragraph of a tool result. */

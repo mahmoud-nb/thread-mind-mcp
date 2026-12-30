@@ -33,14 +33,43 @@ export class StatsServiceImpl implements StatsService {
   async recordSessionEnd(opts: {
     sessionId: string;
     reason: string;
+    transcriptPath?: string;
     finalContextTokens: number | null;
   }): Promise<void> {
     await this.upsert(opts.sessionId, {
       endedAt: nowIso(),
       endReason: opts.reason,
+      ...(opts.transcriptPath ? { transcriptPath: opts.transcriptPath } : {}),
       ...(opts.finalContextTokens !== null
         ? { finalContextTokens: opts.finalContextTokens }
         : {}),
+    });
+  }
+
+  async recordOrganizer(
+    sessionId: string,
+    fields: {
+      organizedBytes: number;
+      transcriptPath?: string;
+      projectId?: string;
+      usage?: { input: number; output: number };
+    }
+  ): Promise<void> {
+    const { usage, ...rest } = fields;
+    await this.storage.withLock(async () => {
+      const known = (await this.sessions()).find((s) => s.sessionId === sessionId);
+      await this.upsert(sessionId, {
+        ...rest,
+        ...(usage
+          ? {
+              organizerPasses: (known?.organizerPasses ?? 0) + 1,
+              organizerInputTokens:
+                (known?.organizerInputTokens ?? 0) + usage.input,
+              organizerOutputTokens:
+                (known?.organizerOutputTokens ?? 0) + usage.output,
+            }
+          : {}),
+      });
     });
   }
 
@@ -134,6 +163,12 @@ export function formatStatsReport(opts: {
       output += `  ThreadMind context loaded at session start: ~${formatTokens(average(injected))} tokens on average (${plural(started.length, "session")})\n`;
     }
   }
+  const organized = sessions.filter((s) => s.organizerPasses);
+  if (organized.length > 0) {
+    const sum = (key: "organizerPasses" | "organizerInputTokens" | "organizerOutputTokens") =>
+      organized.reduce((total, s) => total + (s[key] ?? 0), 0);
+    output += `  Background organizer: ${plural(sum("organizerPasses"), "pass", "passes")}, ${formatTokens(sum("organizerInputTokens"))} tokens read and ${formatTokens(sum("organizerOutputTokens"))} written (${plural(organized.length, "session")})\n`;
+  }
 
   output += `\nSummary and context sizes are estimates (~3.5 characters per token); conversation sizes come from the Claude Code transcripts.`;
   return output;
@@ -147,6 +182,6 @@ function formatTokens(value: number): string {
   return value.toLocaleString("en-US");
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+function plural(count: number, noun: string, many = `${noun}s`): string {
+  return `${count} ${count === 1 ? noun : many}`;
 }
