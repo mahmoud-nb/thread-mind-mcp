@@ -59,6 +59,8 @@ Per-user local state. **Gitignored** — each team member has their own.
 
 Each session keeps its own active thread in memory; this file only holds where the next session starts.
 
+If the file is damaged, ThreadMind starts a new one and keeps a copy in `config.damaged.tmp`, which git ignores too.
+
 ---
 
 ### `projects/{id}.json` (ProjectConfig)
@@ -117,13 +119,15 @@ paths: ["src/auth"]
 | `author` | `string` | Author ID who created this thread |
 | `createdAt` | `string` | ISO 8601 creation timestamp; orders children in the tree |
 | `updatedAt` | `string` | ISO 8601 last update timestamp |
+| `savedAt` | `string` | When the summary was last saved; moving or closing the thread only changes `updatedAt` |
 | `status` | `"done" \| "abandoned"` | Absent for an active thread |
 | `branch` | `string` | Git branch the thread is linked to |
 | `commit` | `string` | HEAD commit when the summary was last written |
 | `paths` | `string[]` | Files or directories the summary covers, to flag it when they change |
+| `snapshot` | `string` | Fingerprint of the content of `paths` when the summary was last written |
 | `mergedInto` | `string` | Parent the thread was merged into |
 
-The last five fields only appear when set. **Body:** Markdown summary, ideally with the sections `## Decisions`, `## Constraints`, `## State`, `## Open questions`, `## Next steps` (see [Threads](/guide/threads#updating-summaries)).
+`savedAt` and the fields from `status` on only appear when set. **Body:** Markdown summary, ideally with the sections `## Decisions`, `## Constraints`, `## State`, `## Open questions`, `## Next steps` (see [Threads](/guide/threads#updating-summaries)).
 
 The file name is authoritative for the thread ID: the `id` field is informative only. Values that YAML could misread (`: `, a leading quote or dash, `null`/`true`/`false`, surrounding spaces) are written as double-quoted JSON strings, which are also valid YAML. The block ends at the first line that is exactly `---`, so titles and summaries may contain `---`.
 

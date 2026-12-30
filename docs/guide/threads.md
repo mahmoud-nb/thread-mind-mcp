@@ -157,7 +157,7 @@ Or using the shortcut: `tm:summary` (the AI writes the summary) or `tm:summary <
 | `replaceSection` | boolean | `false` | Replace the section instead of adding to it |
 | `paths` | string[] | kept | Files or directories the thread is about |
 
-Adding to a section avoids rewriting the whole summary, which costs output tokens and risks dropping details.
+Adding to a section avoids rewriting the whole summary, which costs output tokens and risks dropping details. Items the section already holds are not added twice.
 
 ### Outdated summaries
 
@@ -169,7 +169,7 @@ Each update records the git commit it was written on. If the summary lists `path
 _⚠ 3 commits changed src/auth since this summary was written: check it is still accurate._
 ```
 
-Without `paths`, the context only gives the summary's age (`_Written 14 commits ago._`).
+Committing the work the summary describes is not reported. Without `paths`, the context only gives the summary's age (`_Written 14 commits ago._`). See [Outdated Summaries](/guide/context-assembly#outdated-summaries).
 
 ### Writing Good Summaries
 

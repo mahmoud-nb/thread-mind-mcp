@@ -46,6 +46,10 @@ Claude then saves what matters with `summary_update`, or ends its turn when ther
 
 With the `warn` option, only you see the reminder, as a message in the conversation; Claude isn't interrupted. Reminders stop on threads marked done or abandoned.
 
+Each thread has its own count. When Claude leaves a thread or closes it with work still unsaved, the tool it calls asks to save that work first, while the conversation still holds it. When you leave a thread by changing branches, the reminder comes with the new thread's context, or at the end of the answer.
+
+In [team mode](/guide/team-mode#ownership-rules), a teammate's thread can't be changed: the reminder suggests a child thread to record the work instead.
+
 ### Before the context fills up
 
 When the conversation reaches 70% of the context window with work still unsaved, the plugin sends a last reminder, once, so the summary is saved before Claude Code compacts the conversation. The context window size comes from the [status line](#status-line) when you set it up, from the `context_window` option, or else is assumed to be 200,000 tokens (1,000,000 once the conversation grows past that).
@@ -56,8 +60,8 @@ If a compaction happens anyway while work is unsaved, the plugin notes it just b
 
 ```
 The conversation was just compacted before the summary of thread "api-routes" was saved
-(~38k tokens of work). Before anything else, call summary_update to record the decisions,
-constraints, state and next steps from the conversation summary, then carry on.
+(~38k tokens of work). Before anything else, record the decisions, constraints, state and next
+steps from the conversation summary: call summary_update. Then carry on.
 ```
 
 The plugin never blocks a compaction. Turn this off with the `compact_summary` option: the AI is then only asked to check the compaction summary for missing decisions.
@@ -67,7 +71,7 @@ The plugin never blocks a compaction. Turn this off with the `compact_summary` o
 `/clear` erases the conversation. If the conversation you cleared had unsaved work, the plugin tells you so when the new session starts, so you know the summary missed it:
 
 ```
-ThreadMind: the conversation you cleared had ~41k tokens of work that was not saved in thread "api-routes"'s summary.
+ThreadMind: you cleared the conversation before the summary of thread "api-routes" was saved (~41k tokens of work).
 ```
 
 Save the summary (`tm:summary`) before `/clear` to avoid it.
@@ -78,7 +82,7 @@ When Claude runs `git switch`, `git checkout` or `gh pr checkout`, or when you c
 
 ### Edited files recorded with the summary
 
-The plugin notes the files Claude edits. When Claude saves the summary without giving `paths`, these files are recorded with it, so the context [flags the summary](/guide/context-assembly#outdated-summaries) once later commits change them.
+The plugin notes the files Claude edits. When Claude saves the summary without giving `paths`, these files are recorded with it, so the context [flags the summary](/guide/context-assembly#outdated-summaries) once later commits change them. Committing the work the summary describes doesn't count as a change.
 
 ### Instant `tm:tree` and `tm:stats`
 

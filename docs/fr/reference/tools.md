@@ -76,7 +76,7 @@ Crée un nouveau thread enfant à partir d'un parent.
 | `title` | `string` | Oui | Titre du thread (utilisé pour générer l'ID slug) |
 | `parentId` | `string` | Non | ID du thread parent (défaut : thread actif) |
 
-**Retourne :** Confirmation avec l'ID du thread, la branche à laquelle il a été lié (le cas échéant) et l'arbre mis à jour.
+**Retourne :** Confirmation avec l'ID du thread, la branche à laquelle il a été lié (le cas échéant) et l'arbre mis à jour. Avec le plugin Claude Code, demande d'enregistrer le travail du thread quitté quand son résumé ne le contient pas.
 
 **Effets secondaires :**
 - Crée le fichier du thread
@@ -98,7 +98,7 @@ Fait passer la session sur un autre thread.
 | `threadId` | `string` | Oui | ID du thread cible |
 | `maxTokens` | `number` | Non | Budget de tokens du contexte renvoyé |
 
-**Retourne :** Confirmation + le contexte assemblé complet du nouveau thread : inutile d'appeler `context_get` ensuite.
+**Retourne :** Confirmation + le contexte assemblé complet du nouveau thread : inutile d'appeler `context_get` ensuite. Avec le plugin Claude Code, demande d'enregistrer le travail du thread quitté quand son résumé ne le contient pas.
 
 Les autres sessions gardent leur thread ; les nouvelles sessions sur la même branche git démarreront sur celui-ci.
 
@@ -234,7 +234,7 @@ Met à jour le résumé d'un thread, ou l'une de ses sections.
 - En mode équipe, seulement vos propres threads
 
 **Effets secondaires :**
-- Sans `section`, remplace tout le résumé ; avec, complète (ou remplace) seulement cette section, en la créant à sa place si elle manque
+- Sans `section`, remplace tout le résumé ; avec, complète (ou remplace) seulement cette section, en la créant à sa place si elle manque ; les éléments déjà présents ne sont pas ajoutés
 - Enregistre le commit git courant, qui sert à signaler le résumé quand ses `paths` changent
 - Met à jour `updatedAt`
 
@@ -429,9 +429,10 @@ Les IDs de threads et de projets n'acceptent que des lettres minuscules, des chi
 Erreurs courantes :
 - `"No ThreadMind project in this workspace…"` — aucun projet pour l'instant
 - `"No active project. Existing projects: … Use project_switch to select one."` — plusieurs projets, aucun sélectionné
+- `"⚠ Can't be read, maybe because of an unresolved merge conflict: .threadmind/projects/x.json…"` — fichier projet abîmé ; les autres projets restent disponibles
 - `"Thread \"x\" not found"` — le thread n'existe pas dans le projet
 - `"Parent thread \"x\" not found"` — parent invalide lors de la création
 - `"Cannot delete the main thread"`, `"Cannot rebase the main thread"`, `"The main thread cannot be closed"`
 - `"\"x\" is a descendant of \"y\""` — référence circulaire détectée lors du rebase
-- `"Cannot update thread \"x\": owned by \"y\""` — violation de propriété en mode équipe
+- `"Cannot update thread \"x\": owned by \"y\""` — violation de propriété en mode équipe : notez votre travail dans un thread enfant
 - `"... its descendants include threads owned by others"` — suppression en mode équipe qui entraînerait en cascade des threads d'un collègue

@@ -65,6 +65,8 @@ This ID is stored in `.threadmind/config.json`, which is **gitignored** — each
 
 The key principle: **you can always read and branch from anyone's work, but only modify your own**.
 
+On a teammate's thread, for example after checking out their branch, the AI is told whose thread it is and records your work in a child thread.
+
 Deleting a thread also deletes its descendants, so the deletion is refused if any descendant belongs to a teammate.
 
 ::: warning

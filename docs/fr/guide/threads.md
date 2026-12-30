@@ -157,7 +157,7 @@ Ou avec le raccourci : `tm:summary` (l'IA rédige le résumé) ou `tm:summary <c
 | `replaceSection` | boolean | `false` | Remplacer la section au lieu de la compléter |
 | `paths` | string[] | conservé | Fichiers ou dossiers dont parle le thread |
 
-Compléter une section évite de réécrire tout le résumé, ce qui coûte des tokens en sortie et risque de faire perdre des détails.
+Compléter une section évite de réécrire tout le résumé, ce qui coûte des tokens en sortie et risque de faire perdre des détails. Les éléments déjà présents dans la section ne sont pas ajoutés une seconde fois.
 
 ### Résumés périmés
 
@@ -169,7 +169,7 @@ Chaque mise à jour enregistre le commit git sur lequel elle a été écrite. Si
 _⚠ 3 commits changed src/auth since this summary was written: check it is still accurate._
 ```
 
-Sans `paths`, le contexte indique seulement l'âge du résumé (`_Written 14 commits ago._`).
+Commiter le travail que décrit le résumé n'est pas signalé. Sans `paths`, le contexte indique seulement l'âge du résumé (`_Written 14 commits ago._`). Voir [Résumés périmés](/fr/guide/context-assembly#resumes-perimes).
 
 ### Rédiger de bons résumés
 

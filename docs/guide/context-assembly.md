@@ -76,15 +76,17 @@ Summaries without section headings are inherited whole. A sibling's summary is s
 
 ## Outdated Summaries
 
-Each summary update records the git commit it was written on, and optionally the `paths` the thread is about. When assembling the context, ThreadMind counts the commits since:
+Each summary update records the git commit it was written on, and optionally the `paths` the thread is about, with a fingerprint of their content. When assembling the context, ThreadMind looks for what changed since:
 
 | Situation | Note under the thread's heading |
 |-----------|---------------------------------|
 | Commits touched the summary's `paths` | `_⚠ 3 commits changed src/auth since this summary was written: check it is still accurate._` |
 | No `paths`, commits since | `_Written 14 commits ago._` |
-| The commit is not in the repository's history (rebased away, never pushed) | `_⚠ Written on commit 3f2a9c1, which is not in this repository's history: check this summary is still accurate._` |
+| No `paths`, and the commit is not in the repository's history (rebased away, never pushed) | `_⚠ Written on commit 3f2a9c1, which is not in this repository's history: check this summary is still accurate._` |
 
 Nothing is added when git isn't available or nothing changed.
+
+You usually save a summary before committing the work it describes. That commit isn't reported: with `paths`, ThreadMind compares the content of the files, so committing them as they were, in one or several commits or after a squash, changes nothing. Without `paths`, it counts from the commit that includes the thread's file.
 
 ## Token Budget
 

@@ -76,7 +76,7 @@ Create a new child thread branching from a parent.
 | `title` | `string` | Yes | Thread title (used to generate slug ID) |
 | `parentId` | `string` | No | Parent thread ID (defaults to active thread) |
 
-**Returns:** Confirmation with thread ID, the branch it was linked to (if any), and the updated tree.
+**Returns:** Confirmation with thread ID, the branch it was linked to (if any), and the updated tree. With the Claude Code plugin, asks to save the work of the thread being left when its summary lacks it.
 
 **Side effects:**
 - Creates the thread file
@@ -98,7 +98,7 @@ Switch the session to a different thread.
 | `threadId` | `string` | Yes | Thread ID to switch to |
 | `maxTokens` | `number` | No | Token budget for the returned context |
 
-**Returns:** Confirmation + the full assembled context of the new thread, so no `context_get` call is needed afterwards.
+**Returns:** Confirmation + the full assembled context of the new thread, so no `context_get` call is needed afterwards. With the Claude Code plugin, asks to save the work of the thread being left when its summary lacks it.
 
 Other sessions keep their own thread; new sessions on the same git branch start on this one.
 
@@ -234,7 +234,7 @@ Update the summary of a thread, or one of its sections.
 - In team mode, can only update threads you authored
 
 **Side effects:**
-- Without `section`, replaces the whole summary; with it, adds to (or replaces) that section only, creating it at its place if missing
+- Without `section`, replaces the whole summary; with it, adds to (or replaces) that section only, creating it at its place if missing; items the section already holds are left out
 - Records the current git commit, used to flag the summary once its `paths` change
 - Updates `updatedAt`
 
@@ -429,9 +429,10 @@ Thread and project IDs only accept lowercase letters, digits and hyphens. Any ot
 Common errors:
 - `"No ThreadMind project in this workspace…"` — no project yet
 - `"No active project. Existing projects: … Use project_switch to select one."` — several projects, none selected
+- `"⚠ Can't be read, maybe because of an unresolved merge conflict: .threadmind/projects/x.json…"` — a damaged project file; the other projects stay available
 - `"Thread \"x\" not found"` — the thread is not in the project
 - `"Parent thread \"x\" not found"` — invalid parent for thread creation
 - `"Cannot delete the main thread"`, `"Cannot rebase the main thread"`, `"The main thread cannot be closed"`
 - `"\"x\" is a descendant of \"y\""` — circular reference detected during rebase
-- `"Cannot update thread \"x\": owned by \"y\""` — ownership violation in team mode
+- `"Cannot update thread \"x\": owned by \"y\""` — ownership violation in team mode: record your work in a child thread
 - `"... its descendants include threads owned by others"` — team mode deletion that would cascade to a teammate's threads

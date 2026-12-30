@@ -59,6 +59,8 @@ Les fichiers de threads sont l'arbre : chacun enregistre son parent, et ThreadMi
 
 Chaque session garde son propre thread actif en mémoire ; ce fichier indique seulement où démarre la session suivante.
 
+Si le fichier est abîmé, ThreadMind en recommence un et garde une copie dans `config.damaged.tmp`, que git ignore aussi.
+
 ---
 
 ### `projects/{id}.json` (ProjectConfig)
@@ -117,13 +119,15 @@ paths: ["src/auth"]
 | `author` | `string` | ID de l'auteur qui a créé ce thread |
 | `createdAt` | `string` | Horodatage ISO 8601 de création ; ordonne les enfants dans l'arbre |
 | `updatedAt` | `string` | Horodatage ISO 8601 de dernière mise à jour |
+| `savedAt` | `string` | Dernier enregistrement du résumé ; déplacer ou clôturer le thread ne change que `updatedAt` |
 | `status` | `"done" \| "abandoned"` | Absent pour un thread actif |
 | `branch` | `string` | Branche git à laquelle le thread est lié |
 | `commit` | `string` | Commit HEAD lors de la dernière écriture du résumé |
 | `paths` | `string[]` | Fichiers ou dossiers couverts par le résumé, pour le signaler quand ils changent |
+| `snapshot` | `string` | Empreinte du contenu des `paths` lors de la dernière écriture du résumé |
 | `mergedInto` | `string` | Parent dans lequel le thread a été intégré |
 
-Les cinq derniers champs n'apparaissent que lorsqu'ils sont renseignés. **Corps :** résumé en Markdown, idéalement avec les sections Décisions, Contraintes, État, Questions ouvertes, Prochaines étapes (voir [Threads](/fr/guide/threads#mettre-a-jour-les-resumes)).
+`savedAt` et les champs à partir de `status` n'apparaissent que lorsqu'ils sont renseignés. **Corps :** résumé en Markdown, idéalement avec les sections Décisions, Contraintes, État, Questions ouvertes, Prochaines étapes (voir [Threads](/fr/guide/threads#mettre-a-jour-les-resumes)).
 
 C'est le nom du fichier qui fait foi pour l'ID du thread : le champ `id` n'est qu'informatif. Les valeurs que YAML pourrait mal interpréter (`: `, guillemet ou tiret initial, `null`/`true`/`false`, espaces en bordure) sont écrites comme des chaînes JSON entre guillemets doubles, qui sont aussi du YAML valide. Le bloc se termine à la première ligne contenant exactement `---` : titres et résumés peuvent donc contenir `---`.
 

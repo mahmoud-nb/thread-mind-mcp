@@ -46,6 +46,10 @@ Claude enregistre alors l'essentiel avec `summary_update`, ou termine son tour s
 
 Avec l'option `warn`, vous seul voyez le rappel, sous forme de message dans la conversation ; Claude n'est pas interrompu. Les rappels s'arrêtent sur les threads marqués terminés ou abandonnés.
 
+Chaque thread a son propre compteur. Quand Claude quitte un thread ou le clôture avec du travail non enregistré, l'outil appelé demande d'enregistrer d'abord ce travail, tant que la conversation le contient encore. Quand vous quittez un thread en changeant de branche, le rappel arrive avec le contexte du nouveau thread, ou à la fin de la réponse.
+
+En [mode équipe](/fr/guide/team-mode#regles-de-propriete), le thread d'un collègue ne peut pas être modifié : le rappel propose alors de créer un thread enfant pour y noter le travail.
+
 ### Avant que le contexte se remplisse
 
 Quand la conversation atteint 70 % de la fenêtre de contexte avec du travail non enregistré, le plugin envoie un dernier rappel, une seule fois, pour que le résumé soit enregistré avant que Claude Code ne compacte la conversation. La taille de la fenêtre de contexte vient de la [status line](#status-line) si vous l'avez installée, de l'option `context_window`, ou à défaut est supposée de 200 000 tokens (1 000 000 dès que la conversation dépasse cette taille).
@@ -56,8 +60,8 @@ Si une compaction survient malgré tout avec du travail non enregistré, le plug
 
 ```
 The conversation was just compacted before the summary of thread "routes-api" was saved
-(~38k tokens of work). Before anything else, call summary_update to record the decisions,
-constraints, state and next steps from the conversation summary, then carry on.
+(~38k tokens of work). Before anything else, record the decisions, constraints, state and next
+steps from the conversation summary: call summary_update. Then carry on.
 ```
 
 Le plugin ne bloque jamais une compaction. L'option `compact_summary` désactive ce comportement : l'IA est alors seulement invitée à vérifier que le résumé de compaction ne contient pas de décisions manquantes.
@@ -67,7 +71,7 @@ Le plugin ne bloque jamais une compaction. L'option `compact_summary` désactive
 `/clear` efface la conversation. Si la conversation effacée contenait du travail non enregistré, le plugin vous le signale au démarrage de la nouvelle session, pour que vous sachiez que le résumé l'a manqué :
 
 ```
-ThreadMind: the conversation you cleared had ~41k tokens of work that was not saved in thread "routes-api"'s summary.
+ThreadMind: you cleared the conversation before the summary of thread "routes-api" was saved (~41k tokens of work).
 ```
 
 Enregistrez le résumé (`tm:summary`) avant `/clear` pour l'éviter.
@@ -78,7 +82,7 @@ Quand Claude lance `git switch`, `git checkout` ou `gh pr checkout`, ou quand vo
 
 ### Les fichiers modifiés enregistrés avec le résumé
 
-Le plugin note les fichiers que Claude modifie. Quand Claude enregistre le résumé sans préciser de `paths`, ces fichiers sont enregistrés avec lui : le contexte [signale le résumé](/fr/guide/context-assembly#resumes-perimes) dès que des commits ultérieurs les modifient.
+Le plugin note les fichiers que Claude modifie. Quand Claude enregistre le résumé sans préciser de `paths`, ces fichiers sont enregistrés avec lui : le contexte [signale le résumé](/fr/guide/context-assembly#resumes-perimes) dès que des commits ultérieurs les modifient. Commiter le travail que décrit le résumé ne compte pas comme une modification.
 
 ### `tm:tree` et `tm:stats` instantanés
 

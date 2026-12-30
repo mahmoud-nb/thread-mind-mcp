@@ -76,15 +76,17 @@ Les résumés sans titres de sections sont hérités en entier. Le résumé d'un
 
 ## Résumés périmés
 
-Chaque mise à jour de résumé enregistre le commit git sur lequel elle a été écrite, et éventuellement les `paths` dont parle le thread. À l'assemblage, ThreadMind compte les commits depuis :
+Chaque mise à jour de résumé enregistre le commit git sur lequel elle a été écrite, et éventuellement les `paths` dont parle le thread, avec une empreinte de leur contenu. À l'assemblage, ThreadMind cherche ce qui a changé depuis :
 
 | Situation | Note sous le titre du thread |
 |-----------|------------------------------|
 | Des commits ont modifié les `paths` du résumé | `_⚠ 3 commits changed src/auth since this summary was written: check it is still accurate._` |
 | Pas de `paths`, des commits depuis | `_Written 14 commits ago._` |
-| Le commit n'est pas dans l'historique du dépôt (rebasé, jamais poussé) | `_⚠ Written on commit 3f2a9c1, which is not in this repository's history: check this summary is still accurate._` |
+| Pas de `paths`, et le commit n'est pas dans l'historique du dépôt (rebasé, jamais poussé) | `_⚠ Written on commit 3f2a9c1, which is not in this repository's history: check this summary is still accurate._` |
 
 Rien n'est ajouté si git n'est pas disponible ou si rien n'a changé.
+
+En général, on enregistre un résumé avant de commiter le travail qu'il décrit. Ce commit n'est pas signalé : avec des `paths`, ThreadMind compare le contenu des fichiers, donc les commiter tels quels, en un ou plusieurs commits ou après un squash, ne change rien. Sans `paths`, il compte à partir du commit qui contient le fichier du thread.
 
 ## Budget de tokens
 

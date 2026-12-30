@@ -65,6 +65,8 @@ Cet ID est stocké dans `.threadmind/config.json`, qui est **gitignoré** — ch
 
 Le principe clé : **vous pouvez toujours lire et brancher depuis le travail de n'importe qui, mais vous ne pouvez modifier que le vôtre**.
 
+Sur le thread d'un collègue, par exemple après avoir récupéré sa branche, l'IA sait à qui il appartient et note votre travail dans un thread enfant.
+
 Supprimer un thread supprime aussi ses descendants : la suppression est donc refusée si l'un d'eux appartient à un collègue.
 
 ::: warning
